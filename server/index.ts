@@ -34,6 +34,8 @@ import { SFO_01_LAYOUT } from "../src/lib/facility/templates";
 import { registerIntelligenceRoutes } from "./intelligence-routes";
 import { registerReplayRoutes, recordReplayModelChange } from "./replay-routes";
 import { registerImportRoutes } from "./import-routes";
+import { registerHandoverRoutes } from "./handover-routes";
+import { CHAT_WEBHOOK_PATHS, registerChatAppRoutes, registerChatWebhookRoutes } from "./chat-routes";
 import { SCENARIO_INCIDENT_KEY_SUFFIX, scenarioRecords } from "../src/lib/cockpit/scenarioRecords";
 import {
   canViewTopology,
@@ -485,6 +487,12 @@ async function requireLearningViewer(userId: string, res: Response) {
 
 // Health checks answer even when the identity provider is missing or down.
 app.get("/api/health", (_req, res) => res.json({ ok: true, service: "wattr-operator-cockpit" }));
+
+// Slack and Teams call these without a Wattr session. They are verified by
+// platform signature over the exact bytes received, so they take the raw body
+// and answer before the session middleware below.
+app.use(CHAT_WEBHOOK_PATHS, express.raw({ type: () => true, limit: "64kb" }));
+registerChatWebhookRoutes({ app, pool, organizationId: DEMO_ORGANIZATION_ID });
 
 app.use(CLERK_PROXY_PATH, clerkProxyMiddleware());
 app.use("/api/facilities/:facilityId/imports", express.json({ limit: "30mb" }));
@@ -3523,6 +3531,8 @@ app.post("/api/facilities/:facilityId/audit", requireAuth, async (req: AuthedReq
 // An API route that does not exist answers in JSON, never with the app's HTML page.
 registerIntelligenceRoutes({ app, pool, requireAuth, ensureDemoAccess, requireFacilityAccess, publishedModel, replaySnapshot });
 registerReplayRoutes(app, { pool, requireFacilityAccess, publishedModel });
+registerHandoverRoutes({ app, pool, requireAuth, ensureDemoAccess, requireFacilityAccess, facilityPermission });
+registerChatAppRoutes({ app, pool, requireAuth, organizationId: DEMO_ORGANIZATION_ID });
 registerImportRoutes({
   app, pool, requireAuth, ensureDemoAccess, requireFacilityAccess, publishedModel,
   requireImportAccess: async (userId, facilityId, res) => {

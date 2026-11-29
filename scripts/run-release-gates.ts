@@ -18,6 +18,7 @@ const gates = [
   ["role security API", "test:role-security-api"],
   ["assistant grounding and actions", "test:ask-wattr"],
   ["decision and safety workflow", "test:decision-workflow"],
+  ["shift handover and chat bot", "test:shift-handover"],
   ["product learning boundaries", "test:product-learning"],
   ["browser flow and UI quality", "test:browser"],
   ["performance budgets", "test:performance"],

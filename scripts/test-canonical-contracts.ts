@@ -66,6 +66,7 @@ try {
     "0013_intelligence_asset_annotations",
     "0014_replay_history_and_scenarios",
     "0015_facility_imports",
+    "0016_shift_handover",
   ]);
 
   const counts = await pool.query(`
