@@ -8,6 +8,7 @@ import {
   snapshotForAudit,
 } from "../src/lib/cockpit/simulation";
 import { assertModelConfig, CONTRACT_VERSION } from "../src/lib/cockpit/contracts";
+import { seedDemoHandover } from "../server/handover-seed";
 
 if (!process.env.DATABASE_URL) {
   throw new Error("DATABASE_URL is required to provision the Wattr schema.");
@@ -87,6 +88,10 @@ try {
     {
       version: "0015_facility_imports",
       file: new URL("../database/migrations/0015_facility_imports.sql", import.meta.url),
+    },
+    {
+      version: "0016_shift_handover",
+      file: new URL("../database/migrations/0016_shift_handover.sql", import.meta.url),
     },
   ];
 
@@ -177,6 +182,20 @@ try {
         simulation.snapshot.forecast.risk.toUpperCase(),
       ],
     );
+  }
+  // A demonstration night-shift handover, seeded only into a facility that
+  // has no handover records of its own yet.
+  const seedClient = await pool.connect();
+  try {
+    await seedClient.query("BEGIN");
+    await seedClient.query("SELECT pg_advisory_xact_lock(hashtext('wattr-handover:sfo-01'))");
+    await seedDemoHandover(seedClient);
+    await seedClient.query("COMMIT");
+  } catch (error) {
+    await seedClient.query("ROLLBACK");
+    throw error;
+  } finally {
+    seedClient.release();
   }
   console.log("Wattr database schema, migrations, and canonical seed are ready.");
 } finally {

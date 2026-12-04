@@ -46,7 +46,7 @@ try {
     recommendations: 1,
     checkpoints: 4,
     forecasts: 4,
-    migrations: 16,
+    migrations: 17,
   });
 
   const triggers = await client.query(`
@@ -67,6 +67,23 @@ try {
       "operator_decisions_no_truncate",
     ],
   );
+
+  const handoverTriggers = await client.query(`
+    SELECT tgname FROM pg_trigger
+    WHERE tgrelid IN ('open_action_updates'::regclass, 'shift_handovers'::regclass) AND NOT tgisinternal
+    ORDER BY tgname
+  `);
+  assert.deepEqual(handoverTriggers.rows.map((row) => row.tgname), [
+    "open_action_updates_immutable",
+    "open_action_updates_no_truncate",
+    "shift_handovers_guard",
+    "shift_handovers_no_truncate",
+  ]);
+  const demoHandover = await client.query(`
+    SELECT (SELECT count(*)::int FROM shift_handovers WHERE provenance = 'SIMULATED') AS handovers,
+           (SELECT count(*)::int FROM open_actions WHERE provenance = 'SIMULATED' AND status = 'OPEN') AS actions
+  `);
+  assert.deepEqual(demoHandover.rows[0], { handovers: 1, actions: 3 }, "a clean install seeds one demo handover");
 } finally {
   client.release();
   await pool.end();

@@ -21,6 +21,10 @@ npm run demo:validate
 npm run build
 ```
 
+## Shift handover and chat
+
+Open actions, frozen shift handovers with a once-only acknowledgement, and a read-only Teams/Slack bot. See [docs/shift-handover.md](docs/shift-handover.md) for setup (`SLACK_SIGNING_SECRET`, `TEAMS_OUTGOING_WEBHOOK_SECRET`, `PUBLIC_APP_URL`) and `npm run demo:reset-handover`.
+
 ## Runtime foundations
 
 - Clerk provides the operator session.
