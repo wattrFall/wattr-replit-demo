@@ -35,13 +35,14 @@ export type MessagingRouteDependencies = {
 };
 
 export type ConversationKind = "CHANNEL" | "RECORD" | "DIRECT" | "GROUP";
+export type RecordKind = "INCIDENT" | "ACTION" | "HANDOVER" | "TICKET";
 type ConversationRow = {
   id: string; facility_id: string; facility_name: string; kind: ConversationKind; title: string | null;
-  record_kind: "INCIDENT" | "ACTION" | "HANDOVER" | null; record_id: string | null;
+  record_kind: RecordKind | null; record_id: string | null;
   created_at: string; last_message_at: string | null;
 };
 type MemberRow = { member_kind: "STAFF" | "GUEST"; removed_at: string | null; display_label: string | null };
-type Access = { conversation: ConversationRow; as: "STAFF" | "GUEST"; canManage: boolean };
+export type Access = { conversation: ConversationRow; as: "STAFF" | "GUEST"; canManage: boolean };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const FACILITY_ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
@@ -52,10 +53,10 @@ const MESSAGES_PER_MINUTE = 30;
 
 export const hashInviteToken = (token: string) => createHash("sha256").update(token).digest("hex");
 
-class RequestError extends Error {
+export class RequestError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
 }
-const notFound = () => new RequestError(404, "Conversation not found");
+export const notFound = () => new RequestError(404, "Conversation not found");
 
 const iso = (value: unknown) => value === null || value === undefined ? null : new Date(value as string).toISOString();
 
@@ -368,21 +369,21 @@ export function registerMessagingRoutes(deps: MessagingRouteDependencies) {
     }
   }));
 
-  app.post("/api/messages/facilities/:facilityId/record-threads", requireAuth, route(async (req, res) => {
-    const userId = req.userId!;
-    const facilityId = String(req.params.facilityId);
-    await requireStaff(userId, facilityId);
-    const recordKind = req.body?.recordKind;
-    const recordId = typeof req.body?.recordId === "string" ? req.body.recordId : "";
-    const source = recordKind === "INCIDENT" ? { sql: "SELECT id || ' · ' || title AS title FROM incidents WHERE id = $1 AND facility_id = $2", uuid: false }
-      : recordKind === "ACTION" ? { sql: "SELECT 'Action · ' || title AS title FROM open_actions WHERE id = $1::uuid AND facility_id = $2", uuid: true }
-        : recordKind === "HANDOVER" ? { sql: "SELECT shift_label || ' handover · ' || to_char(issued_at, 'DD Mon HH24:MI') AS title FROM shift_handovers WHERE id = $1::uuid AND facility_id = $2", uuid: true }
-          : null;
-    if (!source) throw new RequestError(400, "Threads attach to an incident, action or handover");
+  const RECORD_SOURCES: Record<RecordKind, { sql: string; uuid: boolean }> = {
+    INCIDENT: { sql: "SELECT id || ' · ' || title AS title FROM incidents WHERE id = $1 AND facility_id = $2", uuid: false },
+    ACTION: { sql: "SELECT 'Action · ' || title AS title FROM open_actions WHERE id = $1::uuid AND facility_id = $2", uuid: true },
+    HANDOVER: { sql: "SELECT shift_label || ' handover · ' || to_char(issued_at, 'DD Mon HH24:MI') AS title FROM shift_handovers WHERE id = $1::uuid AND facility_id = $2", uuid: true },
+    TICKET: { sql: "SELECT 'TKT-' || lpad(number::text, 4, '0') || ' · ' || title AS title FROM tickets WHERE id = $1::uuid AND facility_id = $2", uuid: true },
+  };
+
+  /** The thread on a record, created on first use. Callers check facility access. */
+  async function ensureRecordThread(db: pg.Pool | pg.PoolClient, facilityId: string, recordKind: unknown, recordId: string, userId: string) {
+    const source = typeof recordKind === "string" && Object.prototype.hasOwnProperty.call(RECORD_SOURCES, recordKind) ? RECORD_SOURCES[recordKind as RecordKind] : null;
+    if (!source) throw new RequestError(400, "Threads attach to an incident, action, handover or ticket");
     if (!FACILITY_ID.test(recordId) || (source.uuid && !UUID.test(recordId))) throw new RequestError(404, "That record is not part of this facility");
-    const record = await pool.query(source.sql, [recordId, facilityId]);
+    const record = await db.query(source.sql, [recordId, facilityId]);
     if (!record.rowCount) throw new RequestError(404, "That record is not part of this facility");
-    const inserted = await pool.query(
+    const inserted = await db.query(
       `INSERT INTO conversations (id, facility_id, kind, title, record_kind, record_id, created_by)
        VALUES ($1, $2, 'RECORD', $3, $4, $5, $6)
        ON CONFLICT (facility_id, record_kind, record_id) WHERE kind = 'RECORD' DO NOTHING
@@ -390,21 +391,57 @@ export function registerMessagingRoutes(deps: MessagingRouteDependencies) {
       [randomUUID(), facilityId, String(record.rows[0].title).slice(0, 120), recordKind, recordId, userId],
     );
     if (inserted.rowCount) {
-      await audit(pool, { facilityId, conversationId: inserted.rows[0].id, actor: userId, action: "CONVERSATION_CREATED", detail: { recordKind, recordId } });
-      return res.status(201).json({ id: inserted.rows[0].id });
+      await audit(db, { facilityId, conversationId: inserted.rows[0].id, actor: userId, action: "CONVERSATION_CREATED", detail: { recordKind, recordId } });
+      return { id: inserted.rows[0].id as string, created: true };
     }
-    const existing = await pool.query(
+    const existing = await db.query(
       "SELECT id FROM conversations WHERE facility_id = $1 AND kind = 'RECORD' AND record_kind = $2 AND record_id = $3",
       [facilityId, recordKind, recordId],
     );
-    res.json({ id: existing.rows[0].id });
+    return { id: existing.rows[0].id as string, created: false };
+  }
+
+  app.post("/api/messages/facilities/:facilityId/record-threads", requireAuth, route(async (req, res) => {
+    const userId = req.userId!;
+    const facilityId = String(req.params.facilityId);
+    await requireStaff(userId, facilityId);
+    const recordId = typeof req.body?.recordId === "string" ? req.body.recordId : "";
+    const thread = await ensureRecordThread(pool, facilityId, req.body?.recordKind, recordId, userId);
+    res.status(thread.created ? 201 : 200).json({ id: thread.id });
   }));
+
+  /** Tickets raised from messages in this conversation, as far as the caller may see them. */
+  async function messageTickets(granted: Access, userId: string) {
+    const result = await pool.query(
+      `SELECT t.id, t.number, t.status, t.source_message_id, th.id AS thread_id
+       FROM tickets t
+       LEFT JOIN conversations th ON th.facility_id = t.facility_id AND th.kind = 'RECORD'
+         AND th.record_kind = 'TICKET' AND th.record_id = t.id::text
+       WHERE t.source_conversation_id = $1
+         AND ($2 = 'STAFF' OR (t.requester_user_id = $3 AND EXISTS (
+           SELECT 1 FROM conversation_members g
+           WHERE g.conversation_id = th.id AND g.user_id = $3 AND g.member_kind = 'GUEST' AND g.removed_at IS NULL)))`,
+      [granted.conversation.id, granted.as, userId],
+    );
+    return result.rows.map((row) => ({
+      messageId: row.source_message_id as string,
+      id: row.id as string,
+      number: Number(row.number),
+      status: row.status as string,
+      threadId: (row.thread_id as string | null) ?? null,
+    }));
+  }
 
   app.get("/api/messages/conversations/:conversationId", requireAuth, route(async (req, res) => {
     const userId = req.userId!;
     const granted = await access(userId, String(req.params.conversationId));
     const after = typeof req.query.after === "string" && !Number.isNaN(Date.parse(req.query.after)) ? req.query.after : null;
-    const [list, people] = await Promise.all([messagesFor(granted.conversation.id, after), members(granted.conversation.id)]);
+    const [list, people, tickets, ticketWriter] = await Promise.all([
+      messagesFor(granted.conversation.id, after),
+      members(granted.conversation.id),
+      messageTickets(granted, userId),
+      granted.as === "STAFF" ? canWrite(userId, granted.conversation.facility_id) : Promise.resolve(false),
+    ]);
     await markRead(granted, userId);
     const { conversation } = granted;
     const other = conversation.kind === "DIRECT" ? people.find((person) => person.userId !== userId)?.name : null;
@@ -418,13 +455,14 @@ export function registerMessagingRoutes(deps: MessagingRouteDependencies) {
         recordKind: conversation.record_kind,
         recordId: conversation.record_id,
       },
-      you: { userId, as: granted.as, canManage: granted.canManage },
+      you: { userId, as: granted.as, canManage: granted.canManage, canCreateTickets: ticketWriter },
       // Staff reach the channel and record threads through their facility
       // grant; guests are always listed by name.
       audience: conversation.kind === "CHANNEL" || conversation.kind === "RECORD"
         ? `Everyone with access to ${conversation.facility_name}` : null,
       members: people,
       messages: list,
+      tickets,
     });
   }));
 
@@ -574,4 +612,6 @@ export function registerMessagingRoutes(deps: MessagingRouteDependencies) {
     });
     res.json({ members: await members(granted.conversation.id) });
   }));
+
+  return { access, ensureRecordThread, audit, canWrite };
 }

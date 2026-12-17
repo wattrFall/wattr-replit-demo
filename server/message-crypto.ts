@@ -49,14 +49,35 @@ export function messageKey(): MessageKey {
   return cached;
 }
 
-const aad = (messageId: string, conversationId: string) => Buffer.from(`wattr-message:v1:${conversationId}:${messageId}`);
+const messageAad = (messageId: string, conversationId: string) => `wattr-message:v1:${conversationId}:${messageId}`;
 
-export function encryptMessage(body: string, ids: { messageId: string; conversationId: string }, key = messageKey()): EncryptedBody {
+/**
+ * Encrypts any text bound to a label naming the record and field it belongs
+ * to. Tickets use this for descriptions and notes, with their own labels.
+ */
+export function encryptText(text: string, label: string, key = messageKey()): EncryptedBody {
   const iv = randomBytes(12);
   const cipher = createCipheriv("aes-256-gcm", key.key, iv);
-  cipher.setAAD(aad(ids.messageId, ids.conversationId));
-  const ciphertext = Buffer.concat([cipher.update(body, "utf8"), cipher.final()]);
+  cipher.setAAD(Buffer.from(label));
+  const ciphertext = Buffer.concat([cipher.update(text, "utf8"), cipher.final()]);
   return { ciphertext, iv, tag: cipher.getAuthTag(), keyId: key.keyId };
+}
+
+/** Null when the key has been retired or the ciphertext was moved or altered. */
+export function decryptText(body: { ciphertext: Buffer; iv: Buffer; tag: Buffer; keyId: string }, label: string, key = messageKey()): string | null {
+  if (body.keyId !== key.keyId) return null;
+  try {
+    const decipher = createDecipheriv("aes-256-gcm", key.key, body.iv);
+    decipher.setAAD(Buffer.from(label));
+    decipher.setAuthTag(body.tag);
+    return Buffer.concat([decipher.update(body.ciphertext), decipher.final()]).toString("utf8");
+  } catch {
+    return null;
+  }
+}
+
+export function encryptMessage(body: string, ids: { messageId: string; conversationId: string }, key = messageKey()): EncryptedBody {
+  return encryptText(body, messageAad(ids.messageId, ids.conversationId), key);
 }
 
 export function decryptMessage(
@@ -65,13 +86,9 @@ export function decryptMessage(
   key = messageKey(),
 ): string | null {
   // A message written under a retired key cannot be read with this one.
-  if (row.key_id !== key.keyId) return null;
-  try {
-    const decipher = createDecipheriv("aes-256-gcm", key.key, row.body_iv);
-    decipher.setAAD(aad(ids.messageId, ids.conversationId));
-    decipher.setAuthTag(row.body_tag);
-    return Buffer.concat([decipher.update(row.body_ciphertext), decipher.final()]).toString("utf8");
-  } catch {
-    return null;
-  }
+  return decryptText(
+    { ciphertext: row.body_ciphertext, iv: row.body_iv, tag: row.body_tag, keyId: row.key_id },
+    messageAad(ids.messageId, ids.conversationId),
+    key,
+  );
 }

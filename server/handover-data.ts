@@ -12,6 +12,7 @@ import {
   type IncidentInput,
   type OpenActionInput,
 } from "../src/lib/handover/handover";
+import { listTickets } from "./ticket-data";
 
 export type Db = Pick<pg.Pool, "query"> | pg.PoolClient;
 
@@ -172,7 +173,7 @@ export async function currentHandoverContents(db: Db, facilityId: string, at?: D
     [facilityId],
   );
   const since = last.rows[0] ? iso(last.rows[0].issued_at) : null;
-  const [actions, incidents, decisions] = await Promise.all([
+  const [actions, incidents, decisions, tickets] = await Promise.all([
     listActions(db, facilityId, "OPEN"),
     db.query(
       "SELECT id, title, severity FROM incidents WHERE facility_id = $1 AND status = 'OPEN' ORDER BY id",
@@ -186,6 +187,7 @@ export async function currentHandoverContents(db: Db, facilityId: string, at?: D
        ORDER BY d.created_at, d.id`,
       [facilityId, since, now.toISOString()],
     ),
+    listTickets(db, facilityId, { openOnly: true, limit: 200 }),
   ]);
   return buildHandoverContents({
     facilityId,
@@ -212,6 +214,17 @@ export async function currentHandoverContents(db: Db, facilityId: string, at?: D
       decision: row.decision,
       actorName: row.actor_name,
       createdAt: iso(row.created_at),
+    })),
+    tickets: tickets.map((row) => ({
+      id: row.id,
+      number: Number(row.number),
+      title: row.title,
+      type: row.type,
+      severity: row.severity === null ? null : Number(row.severity) as 1 | 2 | 3,
+      status: row.status,
+      ownerUserId: row.owner_user_id,
+      ownerName: row.owner_name,
+      dueAt: iso(row.due_at),
     })),
   });
 }

@@ -1,15 +1,17 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
-import { ArrowRight, Copy, Hash, Lock, MessagesSquare, Plus, Send, UserPlus, Users, UserX } from "lucide-react";
+import { ArrowRight, Copy, Hash, Lock, MessagesSquare, Plus, Send, Ticket, UserPlus, Users, UserX } from "lucide-react";
 import { api, describeError, navigate, post } from "@/components/cockpit/api";
 import { Shell } from "@/components/cockpit/Shell";
 import { PublicFrame, StateScreen } from "@/components/cockpit/PublicScreens";
 import type { Facility, SessionData } from "@/components/cockpit/types";
 import { Brand, PageHead, Status, mono } from "@/components/cockpit/ui";
+import { TicketBanner, TicketFromMessage } from "@/components/tickets/TicketsPage";
+import { STATUS_LABELS, ticketNumber, type TicketStatus } from "@/lib/tickets/tickets";
 
 type Kind = "CHANNEL" | "RECORD" | "DIRECT" | "GROUP";
 type Summary = {
   id: string; facilityId: string; facilityName: string; kind: Kind; title: string;
-  recordKind: "INCIDENT" | "ACTION" | "HANDOVER" | null; recordId: string | null;
+  recordKind: "INCIDENT" | "ACTION" | "HANDOVER" | "TICKET" | null; recordId: string | null;
   unread: number; guests: number; lastMessageAt: string | null;
   lastMessage: { author: string; preview: string } | null;
 };
@@ -17,10 +19,12 @@ type Member = { userId: string; kind: "STAFF" | "GUEST"; name: string };
 type Message = { id: string; authorId: string; authorName: string; authorKind: "STAFF" | "GUEST"; body: string | null; unreadable: boolean; createdAt: string };
 type Thread = {
   conversation: { id: string; facilityId: string; facilityName: string; kind: Kind; title: string; recordKind: Summary["recordKind"]; recordId: string | null };
-  you: { userId: string; as: "STAFF" | "GUEST"; canManage: boolean };
+  you: { userId: string; as: "STAFF" | "GUEST"; canManage: boolean; canCreateTickets: boolean };
   audience: string | null;
   members: Member[];
   messages: Message[];
+  /** Tickets raised from messages here, by message. */
+  tickets: Array<{ messageId: string; id: string; number: number; status: TicketStatus; threadId: string | null }>;
 };
 type Person = { id: string; name: string; role: string };
 type Mode = "staff" | "guest";
@@ -59,6 +63,7 @@ function selectConversation(id: string) {
   const url = new URL(location.href);
   url.searchParams.set("c", id);
   url.searchParams.delete("record");
+  url.searchParams.delete("m");
   navigate(url.pathname + url.search);
 }
 
@@ -132,7 +137,7 @@ function ConversationList({ list, selected, mode }: { list: Summary[]; selected:
         onClick={() => selectConversation(item.id)}
         className={`flex w-full items-start gap-3 border-b border-slate-800/70 px-4 py-3 text-left ${item.id === selected ? "bg-cyan-400/5" : "hover:bg-slate-800/30"}`}
       >
-        <span className="mt-0.5 text-slate-500" aria-hidden="true">{item.kind === "CHANNEL" ? <Hash size={15}/> : item.kind === "GROUP" ? <Users size={15}/> : item.kind === "RECORD" ? <ArrowRight size={15}/> : <MessagesSquare size={15}/>}</span>
+        <span className="mt-0.5 text-slate-500" aria-hidden="true">{item.kind === "CHANNEL" ? <Hash size={15}/> : item.kind === "GROUP" ? <Users size={15}/> : item.recordKind === "TICKET" ? <Ticket size={15}/> : item.kind === "RECORD" ? <ArrowRight size={15}/> : <MessagesSquare size={15}/>}</span>
         <span className="min-w-0 flex-1">
           <span className="flex items-center gap-2">
             <b className={`truncate text-sm ${item.unread ? "text-slate-100" : "text-slate-300"}`}>{item.title}</b>
@@ -145,7 +150,7 @@ function ConversationList({ list, selected, mode }: { list: Summary[]; selected:
         </span>
         {item.unread > 0 && <span className="status" aria-label={`${item.unread} unread`}>{item.unread > 99 ? "99+" : item.unread}</span>}
       </button>)}
-      {!items.length && <p className="px-4 pb-3 text-xs text-slate-600">{label === "On records" ? "Use Discuss on an incident or action to start one." : "None yet."}</p>}
+      {!items.length && <p className="px-4 pb-3 text-xs text-slate-600">{label === "On records" ? "Use Discuss on an incident or action, or create a ticket, to start one." : "None yet."}</p>}
     </Fragment>)}
   </nav>;
 }
@@ -209,6 +214,7 @@ function recordPath(thread: Thread["conversation"]) {
   if (!thread.recordId) return null;
   if (thread.recordKind === "INCIDENT") return `/facilities/${thread.facilityId}/incidents/${thread.recordId}`;
   if (thread.recordKind === "ACTION") return `/facilities/${thread.facilityId}/handover?action=${thread.recordId}`;
+  if (thread.recordKind === "TICKET") return `/facilities/${thread.facilityId}/tickets?t=${thread.recordId}`;
   return `/facilities/${thread.facilityId}/handover`;
 }
 
@@ -219,6 +225,9 @@ function ConversationView({ conversationId, mode, onActivity }: { conversationId
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
   const [showMembers, setShowMembers] = useState(false);
+  const [ticketFrom, setTicketFrom] = useState<string | null>(null);
+  const [created, setCreated] = useState<{ id: string; number: number } | null>(null);
+  const focusMessage = useSearchParam("m");
   const bottom = useRef<HTMLLIElement>(null);
   const lastAt = messages.length ? messages[messages.length - 1].createdAt : null;
 
@@ -243,7 +252,17 @@ function ConversationView({ conversationId, mode, onActivity }: { conversationId
   }, [conversationId, merge]);
   useEffect(() => { void refresh(null).then(onActivity); }, [refresh]); // eslint-disable-line react-hooks/exhaustive-deps
   usePoll(() => { void refresh(lastAt); }, MESSAGE_POLL_MS);
-  useEffect(() => { bottom.current?.scrollIntoView({ block: "end" }); }, [messages.length]);
+  const focused = useRef(false);
+  useEffect(() => {
+    // A link to one message (from a ticket) scrolls to it once, instead of the end.
+    const target = focusMessage && !focused.current ? document.getElementById(`message-${focusMessage}`) : null;
+    if (target) {
+      focused.current = true;
+      target.scrollIntoView({ block: "center" });
+    } else if (!focusMessage || focused.current) {
+      bottom.current?.scrollIntoView({ block: "end" });
+    }
+  }, [messages.length, focusMessage]);
 
   const send = async (event?: FormEvent) => {
     event?.preventDefault();
@@ -273,6 +292,7 @@ function ConversationView({ conversationId, mode, onActivity }: { conversationId
   }
   const { conversation, you } = thread;
   const guests = thread.members.filter((member) => member.kind === "GUEST");
+  const ticketByMessage = new Map(thread.tickets.map((ticket) => [ticket.messageId, ticket]));
   const link = mode === "staff" ? recordPath(conversation) : null;
   let previousDay = "";
   return <section className="panel flex min-h-[560px] flex-col overflow-hidden" aria-labelledby="conversation-title">
@@ -294,6 +314,11 @@ function ConversationView({ conversationId, mode, onActivity }: { conversationId
       <p className="mt-2 flex items-start gap-1.5 text-xs text-slate-500"><Lock size={12} className="mt-0.5 shrink-0" aria-hidden="true"/>{SECURITY_NOTE}</p>
       {mode === "guest" && <p className="mt-1 text-xs text-amber-300">You are a guest. You see only conversations you were invited into, and the facility can remove your access.</p>}
       {showMembers && <MembersPanel thread={thread} onChanged={() => refresh(lastAt)}/>}
+      {conversation.recordKind === "TICKET" && conversation.recordId && <TicketBanner ticketId={conversation.recordId} mode={mode} refreshKey={messages.length}/>}
+      {created && <p className="mt-3 text-sm text-emerald-300" role="status">
+        {ticketNumber(created.number)} created.{" "}
+        <a className="text-link" href={`/facilities/${conversation.facilityId}/tickets?t=${created.id}`} onClick={(event) => { event.preventDefault(); navigate(`/facilities/${conversation.facilityId}/tickets?t=${created.id}`); }}>Open ticket <ArrowRight size={13}/></a>
+      </p>}
     </header>
     <ol className="flex-1 space-y-3 overflow-y-auto p-4" aria-label="Messages" aria-live="polite">
       {messages.map((message) => {
@@ -301,19 +326,32 @@ function ConversationView({ conversationId, mode, onActivity }: { conversationId
         const divider = messageDay !== previousDay;
         previousDay = messageDay;
         const own = message.authorId === you.userId;
+        const ticket = ticketByMessage.get(message.id);
+        const ticketHref = ticket ? (mode === "staff" ? `/facilities/${conversation.facilityId}/tickets?t=${ticket.id}` : ticket.threadId ? `/guest?c=${ticket.threadId}` : null) : null;
         return <Fragment key={message.id}>
           {divider && <li className="py-1 text-center text-xs text-slate-600" aria-hidden="true">{messageDay}</li>}
-          <li className={`max-w-[85%] ${own ? "ml-auto" : ""}`}>
-            <p className={`text-xs ${own ? "text-right" : ""} text-slate-500`}>
+          <li id={`message-${message.id}`} className={`group max-w-[85%] scroll-mt-4 ${own ? "ml-auto" : ""}`}>
+            <p className={`flex flex-wrap items-center gap-x-1 text-xs ${own ? "justify-end" : ""} text-slate-500`}>
               <b className="font-medium text-slate-300">{own ? "You" : message.authorName}</b>
-              {message.authorKind === "GUEST" && <span className="ml-1 text-amber-300">guest</span>}
-              <span> · {time(message.createdAt)}</span>
+              {message.authorKind === "GUEST" && <span className="text-amber-300">guest</span>}
+              <span>· {time(message.createdAt)}</span>
+              {you.canCreateTickets && !ticket && !message.unreadable && <button
+                type="button"
+                className="text-link ml-2 text-xs sm:opacity-0 sm:focus:opacity-100 sm:group-hover:opacity-100"
+                onClick={() => setTicketFrom(message.id)}
+                aria-label={`Create a ticket from ${own ? "your" : `${message.authorName}'s`} message at ${time(message.createdAt)}`}
+              ><Ticket size={12}/>Create ticket</button>}
             </p>
-            <div className={`mt-1 whitespace-pre-wrap break-words rounded-md px-3 py-2 text-sm ${own ? "bg-cyan-400/10 text-cyan-50" : "bg-slate-800/60 text-slate-200"}`}>
+            <div className={`mt-1 whitespace-pre-wrap break-words rounded-md px-3 py-2 text-sm ${own ? "bg-cyan-400/10 text-cyan-50" : "bg-slate-800/60 text-slate-200"} ${message.id === focusMessage ? "ring-1 ring-cyan-400/60" : ""}`}>
               {message.unreadable
                 ? <i className="text-slate-500">This message cannot be decrypted with the current key.</i>
                 : <MessageBody text={message.body ?? ""} facilityId={conversation.facilityId} linkRecords={mode === "staff"}/>}
             </div>
+            {ticket && <p className={`mt-1 text-xs ${own ? "text-right" : ""}`}>
+              {ticketHref
+                ? <a className="text-link" href={ticketHref} onClick={(event) => { event.preventDefault(); navigate(ticketHref); }}><Ticket size={12}/>{ticketNumber(ticket.number)} · {STATUS_LABELS[ticket.status]}</a>
+                : <span className="text-slate-500"><Ticket size={12} className="inline"/> {ticketNumber(ticket.number)} · {STATUS_LABELS[ticket.status]}</span>}
+            </p>}
           </li>
         </Fragment>;
       })}
@@ -333,6 +371,12 @@ function ConversationView({ conversationId, mode, onActivity }: { conversationId
       </div>
       <p className="mt-1 text-[11px] text-slate-600">Enter sends · Shift+Enter for a new line · messages can't be edited or deleted once sent</p>
     </form>
+    {ticketFrom && <TicketFromMessage
+      facility={{ id: conversation.facilityId, name: conversation.facilityName }}
+      messageId={ticketFrom}
+      onClose={() => setTicketFrom(null)}
+      onCreated={(ticket) => { setTicketFrom(null); setCreated(ticket); void refresh(null); onActivity(); }}
+    />}
   </section>;
 }
 

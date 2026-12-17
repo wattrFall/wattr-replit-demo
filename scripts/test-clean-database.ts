@@ -46,7 +46,7 @@ try {
     recommendations: 1,
     checkpoints: 4,
     forecasts: 4,
-    migrations: 18,
+    migrations: 19,
   });
 
   const triggers = await client.query(`
@@ -101,7 +101,18 @@ try {
            (SELECT count(*)::int FROM messages) AS messages,
            (SELECT count(*)::int FROM conversation_members WHERE member_kind = 'GUEST') AS guests
   `);
-  assert.deepEqual(demoMessaging.rows[0], { conversations: 2, messages: 6, guests: 1 }, "a clean install seeds the demo channel and guest thread");
+  assert.deepEqual(demoMessaging.rows[0], { conversations: 5, messages: 7, guests: 2 }, "a clean install seeds the demo channel, guest thread and ticket threads");
+
+  const ticketTriggers = await client.query(`
+    SELECT tgname FROM pg_trigger WHERE tgrelid = 'ticket_events'::regclass AND NOT tgisinternal ORDER BY tgname
+  `);
+  assert.deepEqual(ticketTriggers.rows.map((row) => row.tgname), ["ticket_events_immutable", "ticket_events_no_truncate"]);
+  const demoTickets = await client.query(`
+    SELECT (SELECT count(*)::int FROM tickets WHERE provenance = 'SIMULATED') AS tickets,
+           (SELECT count(*)::int FROM tickets WHERE source_message_id IS NOT NULL) AS from_messages,
+           (SELECT count(*)::int FROM conversations WHERE record_kind = 'TICKET') AS threads
+  `);
+  assert.deepEqual(demoTickets.rows[0], { tickets: 3, from_messages: 2, threads: 3 }, "a clean install seeds three demo tickets, two raised from messages");
 } finally {
   client.release();
   await pool.end();

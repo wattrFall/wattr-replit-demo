@@ -14,6 +14,7 @@ export type ChatCommand =
   | { name: "help" }
   | { name: "handover"; facility: string | null }
   | { name: "actions"; facility: string | null }
+  | { name: "tickets"; facility: string | null }
   | { name: "mine" }
   | { name: "link"; code: string }
   | { name: "unknown"; input: string };
@@ -53,12 +54,13 @@ export function parseChatCommand(raw: string): ChatCommand {
   if (rest.length) return { name: "unknown", input: text };
   if (verb === "handover" && (!facility || FACILITY_ID.test(facility))) return { name: "handover", facility };
   if (verb === "actions" && (!facility || FACILITY_ID.test(facility))) return { name: "actions", facility };
+  if (verb === "tickets" && (!facility || FACILITY_ID.test(facility))) return { name: "tickets", facility };
   if (verb === "mine" && !argument) return { name: "mine" };
   if (verb === "link" && LINK_CODE.test(argument.toUpperCase())) return { name: "link", code: argument.toUpperCase() };
   return { name: "unknown", input: text };
 }
 
-const READ_ONLY_FOOTER = "Read-only. Update actions and acknowledge handovers in Wattr. Simulated demo facility data.";
+const READ_ONLY_FOOTER = "Read-only. Update actions and tickets and acknowledge handovers in Wattr. Simulated demo facility data.";
 
 export function helpMessage(): ChatMessage {
   return {
@@ -68,6 +70,7 @@ export function helpMessage(): ChatMessage {
       lines: [
         { text: "handover [facility] — what the next shift would inherit right now, and the last handover" },
         { text: "actions [facility] — open actions, urgent first" },
+        { text: "tickets [facility] — open tickets, soonest due first" },
         { text: "mine — open actions you own" },
         { text: "link CODE — link this chat account to Wattr (get a code on the Shift handover page)" },
       ],
@@ -122,6 +125,15 @@ export function handoverMessage(input: {
         })),
         empty: "No open actions.",
       },
+      ...(contents.tickets ? [{
+        heading: "Open tickets, soonest due first",
+        lines: contents.tickets.map((ticket) => ({
+          text: `${ticket.label} · ${ticket.title} — ${ticket.ownerName ?? "no owner"}${ticket.overdue ? " · OVERDUE" : ticket.dueThisShift ? " · due this shift" : ""}`,
+          href: url(ticket.cite.path),
+          ...(ticket.overdue || ticket.dueThisShift ? { tone: "warn" as const } : {}),
+        })),
+        empty: "No open tickets.",
+      }] : []),
       {
         heading: "Open incidents",
         lines: contents.incidents.map((incident) => ({
@@ -164,6 +176,29 @@ export function actionsMessage(input: {
       empty: "Nothing open.",
     }],
     buttons: [{ label: "Open in Wattr", href: input.baseUrl + input.buttonPath }],
+    footer: READ_ONLY_FOOTER,
+  };
+}
+
+export function ticketsMessage(input: {
+  title: string;
+  tickets: Array<{ label: string; title: string; status: string; owner: string | null; dueText: string; urgent: boolean; path: string }>;
+  baseUrl: string;
+  buttonPath: string;
+}): ChatMessage {
+  return {
+    title: input.title,
+    subtitle: `${input.tickets.length} open`,
+    sections: [{
+      heading: "Open tickets, soonest due first",
+      lines: input.tickets.map((ticket) => ({
+        text: `${ticket.label} · ${ticket.title} — ${ticket.status} · ${ticket.owner ?? "no owner"} · ${ticket.dueText}`,
+        href: input.baseUrl + ticket.path,
+        ...(ticket.urgent ? { tone: "warn" as const } : {}),
+      })),
+      empty: "No open tickets.",
+    }],
+    buttons: [{ label: "Open tickets in Wattr", href: input.baseUrl + input.buttonPath }],
     footer: READ_ONLY_FOOTER,
   };
 }

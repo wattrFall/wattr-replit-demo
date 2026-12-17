@@ -21,6 +21,7 @@
     "test:decision-workflow": "npm run db:setup && tsx scripts/test-decision-workflow.ts",
     "test:shift-handover": "npm run db:setup && tsx scripts/test-shift-handover.ts",
     "test:messaging": "npm run db:setup && tsx scripts/test-messaging.ts",
+    "test:tickets": "npm run db:setup && tsx scripts/test-tickets.ts",
     "test:product-learning": "npm run db:setup && tsx scripts/test-product-learning.ts",
     "test:browser": "playwright install chromium && npm run db:setup && npm run build && tsx scripts/test-browser-flow.ts",
     "test:performance": "npm run build && tsx scripts/test-performance.ts",

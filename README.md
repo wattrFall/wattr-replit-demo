@@ -29,6 +29,10 @@ Open actions, frozen shift handovers with a once-only acknowledgement, and a rea
 
 Facility channel, threads on incidents and actions, direct messages and groups, plus guests (customer contacts, vendors) invited into one conversation. Encrypted at rest; set `MESSAGE_ENCRYPTION_KEY` in production. See [docs/messaging.md](docs/messaging.md).
 
+## Tickets
+
+Trouble (severity 1–3), remote hands and interconnection tickets with due times, customer permission before work on customer equipment, and a discussion thread each. Any message can become a ticket in one step, and the guest who asked can follow it. See [docs/tickets.md](docs/tickets.md).
+
 ## Runtime foundations
 
 - Clerk provides the operator session.

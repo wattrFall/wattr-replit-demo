@@ -20,6 +20,7 @@ import {
   helpMessage,
   parseChatCommand,
   textMessage,
+  ticketsMessage,
   toPlainText,
   toSlackResponse,
   toTeamsReply,
@@ -28,8 +29,10 @@ import {
   type ChatMessage,
   type ChatPlatform,
 } from "../src/lib/handover/chat";
-import { actionPath } from "../src/lib/handover/handover";
+import { actionPath, ticketPath } from "../src/lib/handover/handover";
+import { dueText, STATUS_LABELS } from "../src/lib/tickets/tickets";
 import { actionsOwnedBy, currentHandoverContents, listActions, listHandovers } from "./handover-data";
+import { dbNow, listTickets, toSummary } from "./ticket-data";
 
 export const SLACK_COMMAND_PATH = "/api/integrations/slack/commands";
 export const TEAMS_MESSAGE_PATH = "/api/integrations/teams/messages";
@@ -202,6 +205,23 @@ export async function runChatCommand(
       "Facility unavailable",
       command.facility ? `${command.facility} is not a facility your Wattr account can view.` : "Your Wattr account cannot view any facility yet.",
     );
+  }
+  if (command.name === "tickets") {
+    const [rows, now] = await Promise.all([listTickets(deps.pool, facility.id, { openOnly: true }), dbNow(deps.pool)]);
+    return ticketsMessage({
+      title: `${facility.name} open tickets`,
+      tickets: rows.map((row) => toSummary(row, now)).map((ticket) => ({
+        label: ticket.label,
+        title: ticket.title,
+        status: STATUS_LABELS[ticket.status],
+        owner: ticket.owner?.name ?? null,
+        dueText: dueText(ticket.dueAt, now),
+        urgent: ticket.dueState === "OVERDUE" || ticket.dueState === "DUE_SOON",
+        path: ticketPath(facility.id, ticket.id),
+      })),
+      baseUrl,
+      buttonPath: `/facilities/${facility.id}/tickets`,
+    });
   }
   if (command.name === "actions") {
     const open = await listActions(deps.pool, facility.id, "OPEN");

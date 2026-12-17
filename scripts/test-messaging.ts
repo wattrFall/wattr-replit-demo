@@ -175,7 +175,8 @@ try {
   assert.equal(sameThread.body.id, thread.body.id);
   assert.equal((await call(alice, "/api/messages/facilities/sfo-01/record-threads", { recordKind: "INCIDENT", recordId: "inc-999" })).status, 404);
   assert.equal((await call(alice, "/api/messages/facilities/sfo-01/record-threads", { recordKind: "ACTION", recordId: randomUUID() })).status, 404);
-  assert.equal((await call(alice, "/api/messages/facilities/sfo-01/record-threads", { recordKind: "TICKET", recordId: "x" })).status, 400);
+  assert.equal((await call(alice, "/api/messages/facilities/sfo-01/record-threads", { recordKind: "TICKET", recordId: randomUUID() })).status, 404);
+  assert.equal((await call(alice, "/api/messages/facilities/sfo-01/record-threads", { recordKind: "ASSET", recordId: "cdu-03" })).status, 400);
 
   // Inviting a guest needs an operator or engineer seat.
   assert.equal((await call(val, `/api/messages/conversations/${thread.body.id}/invites`, { guestLabel: "Vendor" })).status, 403);
