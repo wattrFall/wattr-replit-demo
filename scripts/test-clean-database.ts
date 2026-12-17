@@ -46,7 +46,7 @@ try {
     recommendations: 1,
     checkpoints: 4,
     forecasts: 4,
-    migrations: 17,
+    migrations: 18,
   });
 
   const triggers = await client.query(`
@@ -84,6 +84,24 @@ try {
            (SELECT count(*)::int FROM open_actions WHERE provenance = 'SIMULATED' AND status = 'OPEN') AS actions
   `);
   assert.deepEqual(demoHandover.rows[0], { handovers: 1, actions: 3 }, "a clean install seeds one demo handover");
+
+  const messagingTriggers = await client.query(`
+    SELECT tgname FROM pg_trigger
+    WHERE tgrelid IN ('messages'::regclass, 'messaging_audit_records'::regclass) AND NOT tgisinternal
+    ORDER BY tgname
+  `);
+  assert.deepEqual(messagingTriggers.rows.map((row) => row.tgname), [
+    "messages_immutable",
+    "messages_no_truncate",
+    "messaging_audit_immutable",
+    "messaging_audit_no_truncate",
+  ]);
+  const demoMessaging = await client.query(`
+    SELECT (SELECT count(*)::int FROM conversations) AS conversations,
+           (SELECT count(*)::int FROM messages) AS messages,
+           (SELECT count(*)::int FROM conversation_members WHERE member_kind = 'GUEST') AS guests
+  `);
+  assert.deepEqual(demoMessaging.rows[0], { conversations: 2, messages: 6, guests: 1 }, "a clean install seeds the demo channel and guest thread");
 } finally {
   client.release();
   await pool.end();

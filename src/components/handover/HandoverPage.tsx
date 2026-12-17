@@ -301,6 +301,7 @@ function ActionItem({ facility, action, payload, updatedThisShift, initiallyOpen
         {action.incident_id && <InAppLink href={at(`incidents/${action.incident_id}`)}>Incident {action.incident_id} <ArrowRight size={13}/></InAppLink>}
         {action.recommendation_id && <InAppLink href={at(`recommendations/${action.recommendation_id}`)}>Recommendation {action.recommendation_id} <ArrowRight size={13}/></InAppLink>}
         {action.asset_id && <InAppLink href={at(`intelligence?view=telemetry&assetId=${encodeURIComponent(action.asset_id)}`)}>Asset {action.asset_id} <ArrowRight size={13}/></InAppLink>}
+        <InAppLink href={at(`messages?record=${encodeURIComponent(`ACTION:${action.id}`)}`)}>Discuss <ArrowRight size={13}/></InAppLink>
       </div>
       <div className="subpanel mt-3">
         <span className="eyebrow">History</span>

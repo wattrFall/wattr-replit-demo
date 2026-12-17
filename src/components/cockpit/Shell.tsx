@@ -3,7 +3,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } f
 import { useClerk } from "@clerk/react";
 import {
   Activity, AlertTriangle, ArrowLeft, Boxes, BrainCircuit, Building2, ChevronsUpDown, CircleHelp, ClipboardList, Clock3, Ellipsis, FastForward, FileUp,
-  FlaskConical, Gauge, History, LayoutDashboard, LogOut, Menu, MessageSquare, Network, Pause, Play, Rewind,
+  FlaskConical, Gauge, History, LayoutDashboard, LogOut, Menu, MessageSquare, MessagesSquare, Network, Pause, Play, Rewind,
   RotateCcw, ScrollText, ShieldCheck, SkipForward, SlidersHorizontal, Users, type LucideIcon,
 } from "lucide-react";
 import { learningSurfaceForPath } from "@/lib/cockpit/learning";
@@ -185,6 +185,7 @@ function navigation(data: SessionData, active?: Facility): { primary: NavItem[];
     { icon: Gauge, label: "Operations", path: at("operations") },
     { icon: AlertTriangle, label: "Incidents", path: at("incidents") },
     { icon: ClipboardList, label: "Shift handover", path: at("handover") },
+    { icon: MessagesSquare, label: "Messages", path: at("messages") },
     { icon: ShieldCheck, label: "Recommendation", path: at("recommendations/rec-17") },
     ...when(canViewTopology(data.me.role, data.me.is_owner), { icon: Network, label: "Thermal graph", path: at("topology") }),
   );

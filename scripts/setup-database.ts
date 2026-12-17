@@ -9,6 +9,7 @@ import {
 } from "../src/lib/cockpit/simulation";
 import { assertModelConfig, CONTRACT_VERSION } from "../src/lib/cockpit/contracts";
 import { seedDemoHandover } from "../server/handover-seed";
+import { seedDemoMessaging } from "../server/messaging-seed";
 
 if (!process.env.DATABASE_URL) {
   throw new Error("DATABASE_URL is required to provision the Wattr schema.");
@@ -92,6 +93,10 @@ try {
     {
       version: "0016_shift_handover",
       file: new URL("../database/migrations/0016_shift_handover.sql", import.meta.url),
+    },
+    {
+      version: "0017_messaging",
+      file: new URL("../database/migrations/0017_messaging.sql", import.meta.url),
     },
   ];
 
@@ -190,6 +195,7 @@ try {
     await seedClient.query("BEGIN");
     await seedClient.query("SELECT pg_advisory_xact_lock(hashtext('wattr-handover:sfo-01'))");
     await seedDemoHandover(seedClient);
+    await seedDemoMessaging(seedClient);
     await seedClient.query("COMMIT");
   } catch (error) {
     await seedClient.query("ROLLBACK");

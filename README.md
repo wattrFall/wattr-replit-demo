@@ -25,6 +25,10 @@ npm run build
 
 Open actions, frozen shift handovers with a once-only acknowledgement, and a read-only Teams/Slack bot. See [docs/shift-handover.md](docs/shift-handover.md) for setup (`SLACK_SIGNING_SECRET`, `TEAMS_OUTGOING_WEBHOOK_SECRET`, `PUBLIC_APP_URL`) and `npm run demo:reset-handover`.
 
+## Messages
+
+Facility channel, threads on incidents and actions, direct messages and groups, plus guests (customer contacts, vendors) invited into one conversation. Encrypted at rest; set `MESSAGE_ENCRYPTION_KEY` in production. See [docs/messaging.md](docs/messaging.md).
+
 ## Runtime foundations
 
 - Clerk provides the operator session.
