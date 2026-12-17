@@ -36,6 +36,7 @@ import { registerReplayRoutes, recordReplayModelChange } from "./replay-routes";
 import { registerImportRoutes } from "./import-routes";
 import { registerHandoverRoutes } from "./handover-routes";
 import { CHAT_WEBHOOK_PATHS, registerChatAppRoutes, registerChatWebhookRoutes } from "./chat-routes";
+import { registerMessagingRoutes } from "./messaging-routes";
 import { SCENARIO_INCIDENT_KEY_SUFFIX, scenarioRecords } from "../src/lib/cockpit/scenarioRecords";
 import {
   canViewTopology,
@@ -608,6 +609,11 @@ async function ensureDemoAccess(userId: string) {
     client.release();
   }
 }
+
+// Messaging serves invited guests as well as staff. Guests have no
+// organization membership, so these routes come before the staff-only
+// middleware below and decide access per conversation themselves.
+registerMessagingRoutes({ app, pool, requireAuth, organizationId: DEMO_ORGANIZATION_ID, facilityPermission });
 
 app.use("/api", requireAuth, async (req: AuthedRequest, res: Response, next: NextFunction) => {
   try {
