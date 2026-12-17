@@ -15,7 +15,7 @@ Open **Messages** in a facility's sidebar.
 | Conversation | Who can read and post |
 | --- | --- |
 | **Facility channel** (one per facility) | Everyone with a view grant on the facility, plus any invited guests |
-| **Record threads**: one per incident, action or handover, started with **Discuss** on the incident page or on an action | Everyone with a view grant, plus any invited guests |
+| **Record threads**: one per incident, action, handover or ticket, started with **Discuss** on the incident page or on an action, or when a ticket is created | Everyone with a view grant, plus any invited guests |
 | **Direct messages**: one per pair of people | Those two people only |
 | **Groups**: up to 21 people, optionally named | Members only. Any member can add someone else who has access to the facility |
 
@@ -25,6 +25,8 @@ Open **Messages** in a facility's sidebar.
 - The link works once and expires after 72 hours. The guest signs in, or creates an account, and lands on `/guest`.
 - On `/guest` they see only the conversations they were invited into: no cockpit, no other conversations, no people directory. Their messages are labelled as coming from a guest.
 - An Operator or Engineer can remove a guest at any time. Their access ends on their next request, and any unused invitations to that conversation stop working.
+
+Operators and engineers can turn any message into a ticket with **Create ticket**; the message then links to it. See [tickets.md](tickets.md).
 
 Inside a conversation, staff messages turn incident and recommendation IDs (`inc-204`, `rec-17`) into links. A record thread links back to its record. New messages appear within about 4 seconds, and the conversation list refreshes every 10 seconds.
 

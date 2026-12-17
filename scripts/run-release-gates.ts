@@ -20,6 +20,7 @@ const gates = [
   ["decision and safety workflow", "test:decision-workflow"],
   ["shift handover and chat bot", "test:shift-handover"],
   ["messaging and guest access", "test:messaging"],
+  ["tickets from messages", "test:tickets"],
   ["product learning boundaries", "test:product-learning"],
   ["browser flow and UI quality", "test:browser"],
   ["performance budgets", "test:performance"],

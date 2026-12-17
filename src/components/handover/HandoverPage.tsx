@@ -382,6 +382,17 @@ function NextHandover({ facility, payload, onIssued }: { facility: Facility; pay
         </li>)}
       </ul> : <p className="mt-2 text-sm text-slate-400">None. Every open item has an owner and an update this shift.</p>}
 
+      {current.tickets && <div className="subpanel mt-4">
+        <span className="eyebrow">Open tickets, soonest due first</span>
+        {current.tickets.map((ticket) => <p key={ticket.id} className="text-sm">
+          <InAppLink href={ticket.cite.path}>{ticket.label} · {ticket.title}</InAppLink>
+          <span className={`block text-xs ${ticket.overdue ? "text-red-300" : ticket.dueThisShift ? "text-amber-300" : "text-slate-500"}`}>
+            {ticket.ownerName ?? "No owner"} · due {clock(ticket.dueAt)}{ticket.overdue ? " · overdue" : ticket.dueThisShift ? " · due this shift" : ""}
+          </span>
+        </p>)}
+        {!current.tickets.length && <p className="text-sm text-slate-400">No open tickets.</p>}
+      </div>}
+
       <div className="subpanel mt-4">
         <span className="eyebrow">Open incidents</span>
         {current.incidents.map((incident) => <p key={incident.id} className="text-sm">
@@ -445,6 +456,7 @@ function PastHandovers({ handovers, userId }: { handovers: Handover[]; userId: s
           : handover.incoming_name ? `Addressed to ${handover.incoming_name}.` : "Addressed to whoever takes the next shift."}</p>
         <div className="subpanel mt-3"><span className="eyebrow">Handed over</span>
           {handover.contents.actions.map((line) => <p key={line.id} className="text-xs"><InAppLink href={line.cite.path}>{line.priority === "URGENT" ? "Urgent · " : ""}{line.title}</InAppLink> <span className="text-slate-500">— {line.owner ?? "no owner"}</span></p>)}
+          {handover.contents.tickets?.map((line) => <p key={line.id} className="text-xs"><InAppLink href={line.cite.path}>{line.label} · {line.title}</InAppLink> <span className="text-slate-500">— {line.ownerName ?? "no owner"}</span></p>)}
           {handover.contents.gaps.map((gap) => <p key={gap.code + gap.cite.id} className="text-xs text-amber-300">{gap.text}</p>)}
           {!handover.contents.actions.length && !handover.contents.gaps.length && <p className="text-xs text-slate-500">Nothing open at the time.</p>}
         </div>
@@ -514,7 +526,7 @@ function ChatBotPanel({ facility, refreshKey }: { facility: Facility; refreshKey
           <button type="submit" className="button primary"><Send size={15}/>Send</button>
         </form>
         <div className="mt-2 flex flex-wrap gap-2">
-          {["handover", "actions", "mine", "help"].map((example) => <button key={example} type="button" className="button secondary min-h-0 px-2.5 py-1 text-xs" onClick={() => { const text = example === "handover" || example === "actions" ? `${example} ${facility.id}` : example; setCommand(text); void send(text); }}>{example}</button>)}
+          {["handover", "actions", "tickets", "mine", "help"].map((example) => <button key={example} type="button" className="button secondary min-h-0 px-2.5 py-1 text-xs" onClick={() => { const text = example === "handover" || example === "actions" || example === "tickets" ? `${example} ${facility.id}` : example; setCommand(text); void send(text); }}>{example}</button>)}
         </div>
         {error && <p role="alert" className="mt-3 text-sm text-red-300">{error}</p>}
         {reply && <div className="mt-4 space-y-3" aria-live="polite">

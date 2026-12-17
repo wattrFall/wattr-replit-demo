@@ -37,6 +37,7 @@ import { registerImportRoutes } from "./import-routes";
 import { registerHandoverRoutes } from "./handover-routes";
 import { CHAT_WEBHOOK_PATHS, registerChatAppRoutes, registerChatWebhookRoutes } from "./chat-routes";
 import { registerMessagingRoutes } from "./messaging-routes";
+import { registerTicketRoutes } from "./ticket-routes";
 import { SCENARIO_INCIDENT_KEY_SUFFIX, scenarioRecords } from "../src/lib/cockpit/scenarioRecords";
 import {
   canViewTopology,
@@ -613,7 +614,9 @@ async function ensureDemoAccess(userId: string) {
 // Messaging serves invited guests as well as staff. Guests have no
 // organization membership, so these routes come before the staff-only
 // middleware below and decide access per conversation themselves.
-registerMessagingRoutes({ app, pool, requireAuth, organizationId: DEMO_ORGANIZATION_ID, facilityPermission });
+const messaging = registerMessagingRoutes({ app, pool, requireAuth, organizationId: DEMO_ORGANIZATION_ID, facilityPermission });
+// Guests who asked for a ticket follow it here, so these check access themselves too.
+registerTicketRoutes({ app, pool, requireAuth, organizationId: DEMO_ORGANIZATION_ID, facilityPermission, messaging });
 
 app.use("/api", requireAuth, async (req: AuthedRequest, res: Response, next: NextFunction) => {
   try {

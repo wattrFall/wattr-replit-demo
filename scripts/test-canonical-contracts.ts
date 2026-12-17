@@ -68,6 +68,7 @@ try {
     "0015_facility_imports",
     "0016_shift_handover",
     "0017_messaging",
+    "0018_tickets",
   ]);
 
   const counts = await pool.query(`
