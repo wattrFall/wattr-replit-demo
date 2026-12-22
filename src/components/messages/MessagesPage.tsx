@@ -4,7 +4,7 @@ import { api, describeError, navigate, post } from "@/components/cockpit/api";
 import { Shell } from "@/components/cockpit/Shell";
 import { PublicFrame, StateScreen } from "@/components/cockpit/PublicScreens";
 import type { Facility, SessionData } from "@/components/cockpit/types";
-import { Brand, PageHead, Status, mono } from "@/components/cockpit/ui";
+import { BackButton, Brand, PageHead, Status, mono, useNarrow } from "@/components/cockpit/ui";
 import { TicketBanner, TicketFromMessage } from "@/components/tickets/TicketsPage";
 import { STATUS_LABELS, ticketNumber, type TicketStatus } from "@/lib/tickets/tickets";
 
@@ -67,6 +67,13 @@ function selectConversation(id: string) {
   navigate(url.pathname + url.search);
 }
 
+/** Back to the list of conversations, on screens that show one at a time. */
+function closeConversation() {
+  const url = new URL(location.href);
+  for (const name of ["c", "record", "m"]) url.searchParams.delete(name);
+  navigate(url.pathname + url.search);
+}
+
 /** Staff messaging for one facility: channel, record threads, direct messages and groups. */
 export function MessagesPage({ data, facility }: { data: SessionData; facility: Facility }) {
   const [list, setList] = useState<Summary[] | null>(null);
@@ -95,26 +102,35 @@ export function MessagesPage({ data, facility }: { data: SessionData; facility: 
       .catch((cause) => setError(describeError(cause)));
   }, [record, facility.id, load]);
 
-  const current = selected ?? (record ? null : list?.[0]?.id ?? null);
+  // On a phone the list comes first. Opening a conversation there, not just
+  // landing on the page, is what marks it read.
+  const narrow = useNarrow();
+  const current = selected ?? (record || narrow ? null : list?.[0]?.id ?? null);
+  const reading = narrow && Boolean(selected);
   return <Shell data={data} facility={facility}>
-    <PageHead
+    {reading && <h1 className="sr-only">Messages</h1>}
+    {!reading && <PageHead
+      compact
       eyebrow="Secure messages"
       title="Messages"
       detail="Reach the people on this facility, keep discussion with the incident or action it's about, and bring a customer's contact or a vendor into one conversation as a guest."
-    />
+    />}
     {error && <section className="panel mb-4 p-4 text-sm text-red-300" role="alert">{error}</section>}
     <div className="grid gap-4 lg:grid-cols-[320px_minmax(0,1fr)]">
-      <section className="panel overflow-hidden" aria-labelledby="conversations-title">
+      {!reading && <section className="panel overflow-hidden lg:self-start" aria-labelledby="conversations-title">
         <div className="flex items-center justify-between gap-2 border-b border-slate-800 p-4">
           <h2 id="conversations-title" className="font-semibold">Conversations</h2>
           <button type="button" className="button secondary min-h-0 px-2.5 py-1.5 text-xs" onClick={() => setComposing((open) => !open)}><Plus size={14}/>New message</button>
         </div>
         {composing && <NewConversation facility={facility} onDone={(id) => { setComposing(false); selectConversation(id); void load(); }} onCancel={() => setComposing(false)}/>}
         {list ? <ConversationList list={list} selected={current} mode="staff"/> : !error && <p className="p-4 text-sm text-slate-500">Loading…</p>}
-      </section>
+      </section>}
       {current
-        ? <ConversationView key={current} conversationId={current} mode="staff" onActivity={load}/>
-        : <section className="panel grid place-items-center p-10 text-sm text-slate-500">Choose a conversation.</section>}
+        ? <div className={reading ? "phone-thread" : "contents"}>
+          {reading && <BackButton onClick={closeConversation}>All conversations</BackButton>}
+          <ConversationView key={current} conversationId={current} mode="staff" onActivity={load}/>
+        </div>
+        : !narrow && <section className="panel grid place-items-center p-10 text-sm text-slate-500">Choose a conversation.</section>}
     </div>
   </Shell>;
 }
@@ -295,7 +311,7 @@ function ConversationView({ conversationId, mode, onActivity }: { conversationId
   const ticketByMessage = new Map(thread.tickets.map((ticket) => [ticket.messageId, ticket]));
   const link = mode === "staff" ? recordPath(conversation) : null;
   let previousDay = "";
-  return <section className="panel flex min-h-[560px] flex-col overflow-hidden" aria-labelledby="conversation-title">
+  return <section className="panel conversation flex min-h-[560px] flex-col overflow-hidden" aria-labelledby="conversation-title">
     <header className="border-b border-slate-800 p-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
@@ -311,7 +327,7 @@ function ConversationView({ conversationId, mode, onActivity }: { conversationId
           <button type="button" className="button secondary min-h-0 px-2.5 py-1.5 text-xs" aria-expanded={showMembers} onClick={() => setShowMembers((open) => !open)}><Users size={14}/>People</button>
         </div>
       </div>
-      <p className="mt-2 flex items-start gap-1.5 text-xs text-slate-500"><Lock size={12} className="mt-0.5 shrink-0" aria-hidden="true"/>{SECURITY_NOTE}</p>
+      <p className={`mt-2 items-start gap-1.5 text-xs text-slate-500 ${mode === "guest" || showMembers ? "flex" : "flex max-sm:hidden"}`}><Lock size={12} className="mt-0.5 shrink-0" aria-hidden="true"/>{SECURITY_NOTE}</p>
       {mode === "guest" && <p className="mt-1 text-xs text-amber-300">You are a guest. You see only conversations you were invited into, and the facility can remove your access.</p>}
       {showMembers && <MembersPanel thread={thread} onChanged={() => refresh(lastAt)}/>}
       {conversation.recordKind === "TICKET" && conversation.recordId && <TicketBanner ticketId={conversation.recordId} mode={mode} refreshKey={messages.length}/>}
@@ -337,7 +353,7 @@ function ConversationView({ conversationId, mode, onActivity }: { conversationId
               <span>· {time(message.createdAt)}</span>
               {you.canCreateTickets && !ticket && !message.unreadable && <button
                 type="button"
-                className="text-link ml-2 text-xs sm:opacity-0 sm:focus:opacity-100 sm:group-hover:opacity-100"
+                className="text-link ml-2 text-xs max-sm:hidden sm:opacity-0 sm:focus:opacity-100 sm:group-hover:opacity-100"
                 onClick={() => setTicketFrom(message.id)}
                 aria-label={`Create a ticket from ${own ? "your" : `${message.authorName}'s`} message at ${time(message.createdAt)}`}
               ><Ticket size={12}/>Create ticket</button>}
@@ -347,7 +363,11 @@ function ConversationView({ conversationId, mode, onActivity }: { conversationId
                 ? <i className="text-slate-500">This message cannot be decrypted with the current key.</i>
                 : <MessageBody text={message.body ?? ""} facilityId={conversation.facilityId} linkRecords={mode === "staff"}/>}
             </div>
-            {ticket && <p className={`mt-1 text-xs ${own ? "text-right" : ""}`}>
+            {/* On a phone there is no hover, so the button has its own line, where the ticket's link will be. */}
+            {you.canCreateTickets && !ticket && !message.unreadable && <p className={`tap-links sm:hidden ${own ? "text-right" : ""}`}>
+              <button type="button" className="text-link text-xs" onClick={() => setTicketFrom(message.id)} aria-label={`Create a ticket from ${own ? "your" : `${message.authorName}'s`} message at ${time(message.createdAt)}`}><Ticket size={13} aria-hidden="true"/>Create ticket</button>
+            </p>}
+            {ticket && <p className={`tap-links mt-1 text-xs ${own ? "text-right" : ""}`}>
               {ticketHref
                 ? <a className="text-link" href={ticketHref} onClick={(event) => { event.preventDefault(); navigate(ticketHref); }}><Ticket size={12}/>{ticketNumber(ticket.number)} · {STATUS_LABELS[ticket.status]}</a>
                 : <span className="text-slate-500"><Ticket size={12} className="inline"/> {ticketNumber(ticket.number)} · {STATUS_LABELS[ticket.status]}</span>}
@@ -369,7 +389,7 @@ function ConversationView({ conversationId, mode, onActivity }: { conversationId
         />
         <button type="submit" className="button primary" disabled={sending || !draft.trim()}><Send size={15}/>Send</button>
       </div>
-      <p className="mt-1 text-[11px] text-slate-600">Enter sends · Shift+Enter for a new line · messages can't be edited or deleted once sent</p>
+      <p className="mt-1 text-[11px] text-slate-600 max-sm:hidden">Enter sends · Shift+Enter for a new line · messages can't be edited or deleted once sent</p>
     </form>
     {ticketFrom && <TicketFromMessage
       facility={{ id: conversation.facilityId, name: conversation.facilityName }}
@@ -479,6 +499,7 @@ export function GuestMessages() {
   const [list, setList] = useState<Summary[] | null>(null);
   const [error, setError] = useState("");
   const selected = useSearchParam("c");
+  const narrow = useNarrow();
   const load = useCallback(async () => {
     try {
       setList(await api<Summary[]>("/api/messages/guest/conversations"));
@@ -498,15 +519,21 @@ export function GuestMessages() {
   if (me.kind === "STAFF") {
     return <StateScreen kind="signed-out" title="You have staff access" body="Your account works in the Wattr cockpit, where Messages lists every conversation you can reach." actions={<button type="button" className="button primary" onClick={() => navigate("/portfolio")}>Open Wattr</button>}/>;
   }
-  const current = selected ?? list?.[0]?.id ?? null;
+  // A guest with one conversation goes straight to it; with more, a phone lists them first.
+  const several = (list?.length ?? 0) > 1;
+  const current = selected ?? (narrow && several ? null : list?.[0]?.id ?? null);
+  const reading = narrow && Boolean(current);
   return <GuestFrame>
     <h1 className="text-2xl font-semibold text-slate-100">Messages</h1>
     <p className="copy">Signed in as {me.name}. You see only the conversations a facility invited you into.</p>
     <div className="mt-4 grid gap-4 lg:grid-cols-[300px_minmax(0,1fr)]">
-      <section className="panel overflow-hidden">{list ? <ConversationList list={list} selected={current} mode="guest"/> : <p className="p-4 text-sm text-slate-500">Loading…</p>}</section>
+      {!reading && <section className="panel overflow-hidden">{list ? <ConversationList list={list} selected={current} mode="guest"/> : <p className="p-4 text-sm text-slate-500">Loading…</p>}</section>}
       {current
-        ? <ConversationView key={current} conversationId={current} mode="guest" onActivity={load}/>
-        : <section className="panel grid place-items-center p-10 text-sm text-slate-500">{list ? "Your access to these conversations has ended." : "Loading…"}</section>}
+        ? <div className="min-w-0">
+          {reading && several && <BackButton onClick={closeConversation}>All conversations</BackButton>}
+          <ConversationView key={current} conversationId={current} mode="guest" onActivity={load}/>
+        </div>
+        : !(narrow && several) && <section className="panel grid place-items-center p-10 text-sm text-slate-500">{list ? "Your access to these conversations has ended." : "Loading…"}</section>}
     </div>
   </GuestFrame>;
 }

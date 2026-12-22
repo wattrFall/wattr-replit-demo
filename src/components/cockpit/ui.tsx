@@ -1,11 +1,31 @@
 /** Shared cockpit building blocks: theme, headings, status, metrics and help. */
 import { createContext, useContext, useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { Activity, ArrowRight, ArrowUpRight, CircleHelp, Monitor, Moon, Sun } from "lucide-react";
+import { Activity, ArrowLeft, ArrowRight, ArrowUpRight, CircleHelp, Monitor, Moon, Sun } from "lucide-react";
 import { navigate, patch } from "./api";
 import { Floating, type Align } from "./Floating";
 import type { ThemePreference } from "./types";
 
 export const mono = "font-[family-name:var(--font-mono)]";
+
+const NARROW = "(max-width: 1023px)";
+
+/** Whether a list and the item opened from it are too narrow to sit side by side, so only one shows at a time. */
+export function useNarrow() {
+  const [narrow, setNarrow] = useState(() => matchMedia(NARROW).matches);
+  useEffect(() => {
+    const query = matchMedia(NARROW);
+    const onChange = () => setNarrow(query.matches);
+    onChange();
+    query.addEventListener("change", onChange);
+    return () => query.removeEventListener("change", onChange);
+  }, []);
+  return narrow;
+}
+
+/** Returns from an open item to its list, on screens that show one at a time. */
+export function BackButton({ children, onClick }: { children: ReactNode; onClick: () => void }) {
+  return <button type="button" className="back-button" onClick={onClick}><ArrowLeft size={16} aria-hidden="true"/>{children}</button>;
+}
 
 /** An enum or identifier ("COOLING_UNIT") as a label ("Cooling unit"). */
 export const sentenceCase = (value: string) => {
@@ -219,6 +239,8 @@ export function Metric({ label, value, unit, sub, warn, help, onClick }: { label
 export function MetricStrip({ children, label }: { children: ReactNode; label?: string }) {
   return <section className="panel metric-strip" aria-label={label}><div className="metric-grid">{children}</div></section>;
 }
-export function PageHead({ eyebrow, title, detail, action }: { eyebrow: string; title: string; detail: string; action?: ReactNode }) {
-  return <div className="mb-6 flex flex-wrap items-end justify-between gap-4"><div className="min-w-0"><div className="eyebrow mb-1">{eyebrow}</div><h1 className="page-title">{title}</h1><p className="page-detail">{detail}</p></div>{action}</div>;
+/** A page's title. A compact one keeps only the title and its action on a phone, so the work starts near the top. */
+export function PageHead({ eyebrow, title, detail, action, compact = false }: { eyebrow: string; title: string; detail: string; action?: ReactNode; compact?: boolean }) {
+  const extra = compact ? "max-sm:hidden" : "";
+  return <div className={`flex flex-wrap items-end justify-between gap-4 ${compact ? "mb-4 max-sm:items-center sm:mb-6" : "mb-6"}`}><div className="min-w-0"><div className={`eyebrow mb-1 ${extra}`}>{eyebrow}</div><h1 className="page-title">{title}</h1><p className={`page-detail ${extra}`}>{detail}</p></div>{action}</div>;
 }
