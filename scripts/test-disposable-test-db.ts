@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { disposableTarget, fixtureProofSql, verifyDisposableTarget } from "./disposable-test-db";
+import { blockDestructiveQaUntilIsolated, disposableTarget, fixtureProofSql, verifyDisposableTarget } from "./disposable-test-db";
 
 const id = "a".repeat(32);
 const name = "wattr_qa_" + id;
@@ -21,6 +21,12 @@ test("rejects missing lease and remote, ordinary, redirected, or non-random targ
     { ...good, DATABASE_URL: good.DATABASE_URL.replace("b".repeat(64), "password") },
     { ...good, DATABASE_URL: good.DATABASE_URL + "?options=-c%20search_path%3Dpublic" },
     { ...good, DATABASE_URL: good.DATABASE_URL + "#other" },
+    { ...good, DATABASE_URL: good.DATABASE_URL + "?" },
+    { ...good, DATABASE_URL: good.DATABASE_URL + "#" },
+    { ...good, DATABASE_URL: " " + good.DATABASE_URL },
+    { ...good, DATABASE_URL: good.DATABASE_URL + "\n" },
+    { ...good, DATABASE_URL: good.DATABASE_URL.replace("127.0.0.1", "127.0.0.\t1") },
+    { ...good, DATABASE_URL: good.DATABASE_URL.replace("54321", "054321") },
     { ...good, PGOPTIONS: "-c search_path=public" },
     { ...good, PGHOST: "db.example" },
     { ...good, PGSERVICE: "prod" },
@@ -50,4 +56,9 @@ test("unreachable proof fails closed without logging credentials", async () => {
   assert.throws(() => disposableTarget({ ...good, DATABASE_URL: "not-a-url" }), (error: unknown) => {
     return error instanceof Error && !error.message.includes("not-a-url");
   });
+});
+
+test("even a canonical fixture descriptor cannot enable the destructive QA path", () => {
+  assert.throws(() => blockDestructiveQaUntilIsolated(good), /disabled until the isolated database runner/);
+  assert.throws(() => blockDestructiveQaUntilIsolated({}), /marked disposable local fixture/);
 });
