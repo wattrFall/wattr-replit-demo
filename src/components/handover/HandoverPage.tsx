@@ -88,7 +88,9 @@ export function HandoverPage({ data, facility }: { data: SessionData; facility: 
   useEffect(() => { void load(); }, [load]);
 
   return <Shell data={data} facility={facility}>
+    <div className="handover-page">
     <PageHead
+      compact
       eyebrow="Open actions and shift change"
       title="Shift handover"
       detail="What the next shift inherits: open actions, open incidents and anything nobody owns. Your site's own handover procedure still applies; Wattr keeps the record and never changes equipment."
@@ -97,7 +99,7 @@ export function HandoverPage({ data, facility }: { data: SessionData; facility: 
     {!payload && !error && <section className="panel p-6 text-sm text-slate-500">Loading the handover…</section>}
     {payload && <>
       {payload.awaitingYou && <AwaitingHandover facility={facility} handover={payload.awaitingYou} canWrite={payload.canWrite} onDone={load}/>}
-      <div className="grid gap-4 xl:grid-cols-[minmax(0,1.15fr)_minmax(360px,.85fr)]">
+      <div className="handover-columns">
         <OpenActions
           facility={facility} actions={actions} payload={payload} focusAction={focusAction}
           prefillIncident={prefillIncident} onChanged={load}
@@ -105,8 +107,12 @@ export function HandoverPage({ data, facility }: { data: SessionData; facility: 
         <NextHandover facility={facility} payload={payload} onIssued={load}/>
       </div>
       <PastHandovers handovers={payload.handovers} userId={payload.userId}/>
-      <ChatBotPanel facility={facility} refreshKey={payload}/>
+      <details className="page-section">
+        <summary>Use it from Teams or Slack</summary>
+        <ChatBotPanel facility={facility} refreshKey={payload}/>
+      </details>
     </>}
+    </div>
   </Shell>;
 }
 
@@ -162,7 +168,7 @@ function OpenActions({ facility, actions, payload, focusAction, prefillIncident,
     <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-800 p-5">
       <div>
         <div className="flex items-center gap-2"><ClipboardList size={16} className="text-slate-500" aria-hidden="true"/><h2 id="open-actions-title" className="font-semibold">Open actions</h2><Status tone={actions.length ? "warn" : "good"}>{actions.length} open</Status></div>
-        <p className="mt-2 text-xs text-slate-500">Work that must not be lost at shift change. Urgent first. Every change is kept in the action's history.</p>
+        
       </div>
       {payload.canWrite && !creating && <button type="button" className="button secondary" onClick={() => setCreating(true)}><Plus size={15}/>New action</button>}
     </div>
@@ -291,7 +297,6 @@ function ActionItem({ facility, action, payload, updatedThisShift, initiallyOpen
           {action.owner_name ? `Owner ${action.owner_user_id === payload.userId ? "you" : action.owner_name}` : <span className="text-amber-300">No owner</span>}
           {" · "}updated {ago(action.updated_at)}
           {!updatedThisShift && action.owner_user_id && <span className="text-amber-300"> · no update this shift</span>}
-          {action.provenance === "SIMULATED" && " · demo record"}
         </small>
       </span>
     </summary>
@@ -343,6 +348,16 @@ function describeHistory(entry: HistoryEntry) {
   return entry.to_status === "OPEN" ? "Reopened" : entry.to_status === "DONE" ? "Marked done" : "Cancelled";
 }
 
+/** Gaps come worst first, so the first few are the ones to act on. */
+const FIRST_GAPS = 4;
+
+function GapLine({ gap }: { gap: HandoverPayload["current"]["gaps"][number] }) {
+  return <li className="flex gap-2">
+    <AlertTriangle size={14} className="mt-1 shrink-0 text-amber-300" aria-hidden="true"/>
+    <InAppLink href={gap.cite.path} className="hover:underline">{gap.text}</InAppLink>
+  </li>;
+}
+
 function NextHandover({ facility, payload, onIssued }: { facility: Facility; payload: HandoverPayload; onIssued: () => Promise<void> }) {
   const { current } = payload;
   const [shiftLabel, setShiftLabel] = useState(defaultShiftLabel);
@@ -375,12 +390,13 @@ function NextHandover({ facility, payload, onIssued }: { facility: Facility; pay
     </div>
     <div className="p-5">
       <span className="eyebrow">Gaps to resolve before you hand over</span>
-      {current.gaps.length ? <ul className="mt-2 space-y-2 text-sm">
-        {current.gaps.map((gap) => <li key={gap.code + gap.cite.id} className="flex gap-2">
-          <AlertTriangle size={14} className="mt-1 shrink-0 text-amber-300" aria-hidden="true"/>
-          <InAppLink href={gap.cite.path} className="text-amber-100 hover:underline">{gap.text}</InAppLink>
-        </li>)}
-      </ul> : <p className="mt-2 text-sm text-slate-400">None. Every open item has an owner and an update this shift.</p>}
+      {current.gaps.length ? <>
+        <ul className="mt-2 space-y-2 text-sm">{current.gaps.slice(0, FIRST_GAPS).map((gap) => <GapLine key={gap.code + gap.cite.id} gap={gap}/>)}</ul>
+        {current.gaps.length > FIRST_GAPS && <details className="mt-3 text-sm">
+          <summary className="cursor-pointer text-slate-400">{current.gaps.length - FIRST_GAPS} more</summary>
+          <ul className="mt-2 space-y-2">{current.gaps.slice(FIRST_GAPS).map((gap) => <GapLine key={gap.code + gap.cite.id} gap={gap}/>)}</ul>
+        </details>}
+      </> : <p className="mt-2 text-sm text-slate-400">None. Every open item has an owner and an update this shift.</p>}
 
       {current.tickets && <div className="subpanel mt-4">
         <span className="eyebrow">Open tickets, soonest due first</span>

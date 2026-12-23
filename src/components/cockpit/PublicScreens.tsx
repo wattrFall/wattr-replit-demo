@@ -9,6 +9,7 @@ import { AlertTriangle, Lock } from "lucide-react";
 import { StatusMark } from "@/components/tickets/StatusMark";
 import type { TicketStatus } from "@/lib/tickets/tickets";
 import { navigate } from "./api";
+import { ChatStory } from "./ChatStory";
 import { applyTheme, Brand, storedTheme } from "./ui";
 
 /** Clerk's sign-in card in the light appearance; the provider's defaults are the dark one. */
@@ -55,8 +56,8 @@ export function StateScreen({ kind, title, body, actions }: { kind: StateKind; t
 const SAMPLE_QUEUE: ReadonlyArray<readonly [TicketStatus, string, string, number]> = [
   ["IN_PROGRESS", "Water under CRAC-07", "Sev 1", -0.5],
   ["NEW", "Cross-connect to the meet-me room", "Interconnection", 3],
-  ["WAITING_ON_CUSTOMER", "Check blanking panels, row 14", "Needs customer permission", 9],
-  ["IN_PROGRESS", "CDU-03 slow to respond", "Sev 2", 15],
+  ["WAITING_ON_CUSTOMER", "Check blanking panels, rack B02", "Needs customer permission", 9],
+  ["IN_PROGRESS", "CDU-03 flow lags the GPU ramp", "Sev 2", 15],
   ["NEW", "Label the breaker on PDU-2", "Sev 3", 22],
 ];
 
@@ -81,19 +82,22 @@ function QueuePreview() {
 export function Landing() {
   return <PublicFrame>
     <div className="landing">
-      <header><Brand/></header>
+      <header><Brand/><button type="button" className="button secondary" onClick={() => navigate("/sign-in")}>Sign in</button></header>
       <main>
-        <div>
-          <h1>Every open job, and how long it has left.</h1>
-          <p>Wattr turns a message into a ticket, gets the customer's permission, and hands it all over at shift change.</p>
-          <div className="landing-actions">
-            <button type="button" className="button primary" onClick={() => navigate("/sign-in")}>Sign in to the demo</button>
-            <button type="button" className="text-link" onClick={() => navigate("/demo/sandbox")}>Try the cooling sandbox</button>
-          </div>
+        <div className="landing-hero">
+          <h1>The remote hands request was in the group chat. Nobody picked it up.</h1>
+          <p>Wattr is for data centre operations teams. It turns a chat message into a ticket with an owner, a deadline and the customer's permission, then carries it across shifts until it's done.</p>
         </div>
-        <QueuePreview/>
+        <ChatStory/>
+        <section className="landing-queue">
+          <div>
+            <h2>Every open job on site, by the time it has left.</h2>
+            <p>Trouble tickets, remote hands and cross-connects in one queue. The shortest line is next, and red is already late.</p>
+          </div>
+          <QueuePreview/>
+        </section>
       </main>
-      <footer>Demo with sample data. The sandbox needs no account.</footer>
+      <footer><span>Sample data throughout.</span><button type="button" className="text-link" onClick={() => navigate("/demo/sandbox")}>Try the cooling sandbox</button></footer>
     </div>
   </PublicFrame>;
 }

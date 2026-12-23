@@ -362,7 +362,7 @@ function ConversationView({ conversationId, mode, onActivity }: { conversationId
               {/* A guest's message is usually a request, so its button is always in view. */}
               {you.canCreateTickets && !ticket && !message.unreadable && message.authorKind === "GUEST" && <button type="button" className="button secondary mt-2" onClick={() => setTicketFrom(message.id)} aria-label={`Create a ticket from ${message.authorName}'s message at ${time(message.createdAt)}`}><Ticket size={15} aria-hidden="true"/>Create ticket</button>}
             </div>
-            {you.canCreateTickets && !ticket && !message.unreadable && message.authorKind !== "GUEST" && <button type="button" className="message-action" title="Create ticket" onClick={() => setTicketFrom(message.id)} aria-label={`Create a ticket from ${own ? "your" : `${message.authorName}'s`} message at ${time(message.createdAt)}`}><Ticket size={16} aria-hidden="true"/></button>}
+            {you.canCreateTickets && !ticket && !message.unreadable && message.authorKind !== "GUEST" && <button type="button" className="message-action" onClick={() => setTicketFrom(message.id)} aria-label={`Create a ticket from ${own ? "your" : `${message.authorName}'s`} message at ${time(message.createdAt)}`}><Ticket size={15} aria-hidden="true"/><span className="max-sm:hidden">Make ticket</span></button>}
           </li>
         </Fragment>;
       })}
