@@ -1152,7 +1152,8 @@ html[data-theme="light"] .cockpit { --late:#c2352b; --soon:#96610a; --rail:#f4f5
   .ticket-split .queue-filters .select { display:none; }
   .ticket-split .segmented.tabs { gap:1rem; }
 }
-@media (max-width:1023px) {
+/* The one-line row needs a wide page; below that the time line sits under the title. */
+@media (max-width:1279px) {
   .ticket-queue { --row:20px minmax(0,1fr) auto; }
   .ticket-row { row-gap:.625rem; padding:.875rem 0; }
   .ticket-row-owner, .runway-axis { display:none; }
@@ -1168,9 +1169,10 @@ html[data-theme="light"] .cockpit { --late:#c2352b; --soon:#96610a; --rail:#f4f5
 .ticket-kicker .due-clock { margin-left:auto; }
 .ticket-detail h2 { margin-top:.625rem; font-size:24px; font-weight:600; letter-spacing:-.015em; line-height:1.25; text-wrap:balance; }
 .step-track { display:flex; gap:.375rem; margin-top:1.25rem; }
-.step-track li { flex:1; min-width:0; border-top:3px solid var(--cockpit-border-soft); padding-top:.5rem; color:var(--cockpit-faint); font-size:13px; }
+.step-track li { flex:1 0 auto; border-top:3px solid var(--cockpit-border-soft); padding-top:.5rem; color:var(--cockpit-faint); font-size:13px; }
 .step-track li.done { border-color:var(--cockpit-text); color:var(--cockpit-muted); }
 .step-track li.current { border-color:var(--cockpit-primary); color:var(--cockpit-text); font-weight:600; }
+@media (max-width:479px) { .step-track li { font-size:var(--text-sm); } }
 .step-track li.held { border-color:var(--soon); color:var(--soon); }
 .permission-card { display:flex; flex-direction:column; gap:.625rem; margin-top:1.5rem; border-radius:10px; background:color-mix(in srgb, var(--soon) 9%, transparent); padding:1rem; }
 .cockpit .permission-card .text-amber-200 { color:var(--soon); }
