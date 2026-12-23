@@ -659,7 +659,8 @@ async function browserRegression() {
       }, userId);
       for (const [path, expected, name] of paths) {
         await page.goto(`${baseUrl}${path}`, { waitUntil: "domcontentloaded" });
-        await page.getByText(expected, { exact: false }).first().waitFor({ timeout: 15_000 });
+        // The page itself, not the sidebar link of the same name, which a phone keeps in a closed drawer.
+        await page.locator("#main-content").getByText(expected, { exact: false }).first().waitFor({ timeout: 15_000 });
         if (name === "explore") {
           // The scope KPI and asset projection are API-backed. Waiting for a
           // canonical contributor prevents a screenshot of the shell/loading

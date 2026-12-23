@@ -2,7 +2,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useClerk } from "@clerk/react";
 import {
-  Activity, AlertTriangle, ArrowLeft, Boxes, BrainCircuit, Building2, ChevronsUpDown, CircleHelp, ClipboardList, Clock3, Ellipsis, FastForward, FileUp,
+  Activity, AlertTriangle, ArrowLeft, Boxes, BrainCircuit, Building2, ChevronRight, ChevronsUpDown, CircleHelp, ClipboardList, Clock3, Ellipsis, FastForward, FileUp,
   FlaskConical, Gauge, History, LayoutDashboard, LogOut, Menu, MessageSquare, MessagesSquare, Network, Ticket, Pause, Play, Rewind,
   RotateCcw, ScrollText, ShieldCheck, SkipForward, SlidersHorizontal, Users, type LucideIcon,
 } from "lucide-react";
@@ -13,7 +13,7 @@ import { ROLES, canViewTopology, type Role } from "@/lib/security/rolePolicy";
 import { ApiError, clearTestIdentity, describeError, navigate, post, SESSION_CHANGED } from "./api";
 import { Floating, useDismiss } from "./Floating";
 import type { Facility, SessionData } from "./types";
-import { ContextualHelp, mono, Segmented, ThemeControl } from "./ui";
+import { Brand, ContextualHelp, mono, Segmented, ThemeControl } from "./ui";
 
 export const ROLE_LABELS: Record<Role, string> = {
   PORTFOLIO_MANAGER: "Portfolio manager",
@@ -171,30 +171,33 @@ function ModeControl() {
 
 type NavItem = { icon: LucideIcon; label: string; path: string };
 
-/** The pages this seat can open: day-to-day work pinned at the top, the rest grouped below. */
+/**
+ * The pages this seat can open. Four carry the daily work and are always in
+ * view; everything else waits under More, so a first look isn't a wall of links.
+ */
 function navigation(data: SessionData, active?: Facility): { primary: NavItem[]; groups: Array<{ label: string; items: NavItem[] }> } {
   const portfolio = data.me.role === "PORTFOLIO_MANAGER";
-  const primary: NavItem[] = portfolio ? [
-    { icon: LayoutDashboard, label: "Portfolio", path: "/portfolio" },
-    { icon: BrainCircuit, label: "Ask Wattr", path: "/ask-wattr" },
-  ] : [];
-  if (!active) return { primary, groups: [] };
+  const primary: NavItem[] = portfolio ? [{ icon: LayoutDashboard, label: "Portfolio", path: "/portfolio" }] : [];
+  const help: NavItem = { icon: CircleHelp, label: "Help & tutorials", path: "/help" };
+  if (!active) return { primary, groups: [{ label: "More", items: [help] }] };
   const at = (section: string) => `/facilities/${active.id}/${section}`;
   const when = (condition: boolean, item: NavItem) => condition ? [item] : [];
   primary.push(
-    { icon: Gauge, label: "Operations", path: at("operations") },
-    { icon: AlertTriangle, label: "Incidents", path: at("incidents") },
-    { icon: ClipboardList, label: "Shift handover", path: at("handover") },
-    { icon: MessagesSquare, label: "Messages", path: at("messages") },
     { icon: Ticket, label: "Tickets", path: at("tickets") },
-    { icon: ShieldCheck, label: "Recommendation", path: at("recommendations/rec-17") },
-    ...when(canViewTopology(data.me.role, data.me.is_owner), { icon: Network, label: "Thermal graph", path: at("topology") }),
+    { icon: MessagesSquare, label: "Messages", path: at("messages") },
+    { icon: ClipboardList, label: "Handover", path: at("handover") },
+    { icon: Gauge, label: "Operations", path: at("operations") },
   );
   const groups = [
+    { label: "Cooling", items: [
+      { icon: AlertTriangle, label: "Incidents", path: at("incidents") },
+      { icon: ShieldCheck, label: "Recommendation", path: at("recommendations/rec-17") },
+      ...when(canViewTopology(data.me.role, data.me.is_owner), { icon: Network, label: "Thermal graph", path: at("topology") }),
+    ] },
     { label: "Analyze", items: [
       { icon: Building2, label: "Facility intelligence", path: at("intelligence") },
       { icon: Rewind, label: "Scenario replay", path: at("replay") },
-      ...when(active.can_assistant && !portfolio, { icon: BrainCircuit, label: "Ask Wattr", path: at("ask-wattr") }),
+      ...when(active.can_assistant || portfolio, { icon: BrainCircuit, label: "Ask Wattr", path: portfolio ? "/ask-wattr" : at("ask-wattr") }),
       ...when(active.can_engineer, { icon: FlaskConical, label: "Model Lab", path: at("model-lab") }),
     ] },
     // Everyone with access to the facility can build for now; build permissions come later.
@@ -206,6 +209,7 @@ function navigation(data: SessionData, active?: Facility): { primary: NavItem[];
     { label: "Records", items: [
       { icon: ScrollText, label: "Audit history", path: at("audit") },
       { icon: History, label: "Change history", path: at("history") },
+      help,
     ] },
   ];
   return { primary, groups };
@@ -225,17 +229,14 @@ function markSidebarOverflow(list: HTMLElement) {
   list.dataset.more = [above && "above", below && "below"].filter(Boolean).join(" ");
 }
 
-function SidebarBrand() {
-  return <button type="button" className="sidebar-brand" onClick={() => navigate("/")}>
-    <span className="sidebar-logo" aria-hidden="true"><Activity size={16}/></span>
-    <span>WATTR</span>
-  </button>;
-}
-
 export function Shell({ data, facility, children }: { data: SessionData; facility?: Facility; children: ReactNode }) {
   const [mobile, setMobile] = useState(false);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
   const navRef = useRef<HTMLDivElement>(null);
+  const active = facility ?? data.facilities[0];
+  const { primary, groups } = navigation(data, active);
+  // A page kept under More opens it, so the current page is always marked.
+  const [more, setMore] = useState(() => groups.some((group) => group.items.some((item) => isCurrent(item.path))));
   // Each page mounts its own shell: restore the sidebar's scroll, then make sure the current page shows.
   useLayoutEffect(() => {
     const list = navRef.current;
@@ -254,44 +255,41 @@ export function Shell({ data, facility, children }: { data: SessionData; facilit
     mark();
     addEventListener("resize", mark);
     return () => removeEventListener("resize", mark);
-  }, []);
-  const active = facility ?? data.facilities[0];
-  const { primary, groups } = navigation(data, active);
+  }, [more]);
   const closeMobile = () => setMobile(false);
   const link = ({ icon: Icon, label, path }: NavItem) => <button type="button" key={path} onClick={() => { closeMobile(); navigate(path); }} className={`cockpit-nav ${isCurrent(path) ? "active" : ""}`} aria-current={isCurrent(path) ? "page" : undefined}><Icon size={16} aria-hidden="true"/><span>{label}</span></button>;
-  return <div className="cockpit min-h-[100dvh] bg-[#0a1018] text-slate-200">
+  return <div className="cockpit min-h-[100dvh]">
     <a className="skip-link" href="#main-content">Skip to main content</a>
-    {/* On a phone the sidebar is a drawer, opened from this bar. */}
-    <header className="cockpit-header fixed inset-x-0 top-0 z-[var(--z-header)] flex h-[52px] items-center gap-3 border-b border-slate-800 px-4 md:hidden">
-      <button ref={menuButtonRef} type="button" className="icon-button" onClick={() => setMobile(!mobile)} aria-label={mobile ? "Close navigation" : "Open navigation"} aria-expanded={mobile} aria-controls="cockpit-navigation"><Menu size={18} aria-hidden="true"/></button>
-      <SidebarBrand/>
-    </header>
     {mobile && <button type="button" className="mobile-scrim md:hidden" aria-label="Close navigation" onClick={() => { closeMobile(); menuButtonRef.current?.focus(); }}/>}
-    <aside id="cockpit-navigation" aria-label="Sidebar" className={`cockpit-sidebar fixed bottom-0 left-0 top-[52px] z-[var(--z-sidebar)] w-[240px] border-r border-slate-800 transition-transform md:top-0 md:translate-x-0 ${mobile ? "translate-x-0" : "-translate-x-full"}`}>
+    <aside id="cockpit-navigation" aria-label="Sidebar" className={`cockpit-sidebar fixed inset-y-0 left-0 z-[var(--z-header)] w-[232px] md:translate-x-0 ${mobile ? "translate-x-0" : "invisible -translate-x-full md:visible"}`}>
       <div className="sidebar-top">
-        <div className="hidden md:block"><SidebarBrand/></div>
+        <Brand/>
         <div className="sidebar-facility">
           <b>{active?.name ?? "No facility access"}</b>
-          {active?.location && <span>{active.location}</span>}
-          <span className="sidebar-synthetic">Synthetic demo environment</span>
+          <span>{active?.location ? `${active.location}, demo data` : "Demo data"}</span>
         </div>
       </div>
       <nav className="sidebar-navigation" aria-label="Primary navigation">
-        {primary.length > 0 && <div className="sidebar-primary">{primary.map(link)}</div>}
         <div ref={navRef} className="sidebar-nav" onScroll={(event) => { sidebarScrollTop = event.currentTarget.scrollTop; markSidebarOverflow(event.currentTarget); }}>
-          {groups.filter((group) => group.items.length).map((group) => <div key={group.label} className="sidebar-group" role="group" aria-label={group.label}>
-            <div className="sidebar-group-label" aria-hidden="true">{group.label}</div>
-            {group.items.map(link)}
-          </div>)}
+          {primary.map(link)}
+          <button type="button" className="cockpit-nav sidebar-more" aria-expanded={more} onClick={() => setMore(!more)}><ChevronRight size={16} aria-hidden="true"/><span>More</span></button>
+          {more && <>
+            {groups.filter((group) => group.items.length).map((group) => <div key={group.label} className="sidebar-group" role="group" aria-label={group.label}>
+              <div className="sidebar-group-label" aria-hidden="true">{group.label}</div>
+              {group.items.map(link)}
+            </div>)}
+            <ModeControl/>
+          </>}
         </div>
       </nav>
-      <div className="sidebar-footer">
-        <ModeControl/>
-        <button type="button" onClick={() => { closeMobile(); navigate("/help"); }} className={`cockpit-nav ${location.pathname === "/help" ? "active" : ""}`} aria-current={location.pathname === "/help" ? "page" : undefined}><CircleHelp size={16} aria-hidden="true"/><span>Help & tutorials</span></button>
-        <AccountMenu data={data} facility={facility} onNavigate={closeMobile}/>
-      </div>
+      <div className="sidebar-footer"><AccountMenu data={data} facility={facility} onNavigate={closeMobile}/></div>
     </aside>
-    <main id="main-content" tabIndex={-1} className="pt-[52px] md:pl-[240px] md:pt-0"><div className="mx-auto max-w-[1600px] p-4 md:px-8 md:py-6">{children}</div></main>
+    <main id="main-content" tabIndex={-1} className="cockpit-main md:pl-[232px]"><div className="mx-auto max-w-[1440px] px-4 py-4 md:px-10 md:py-8">{children}</div></main>
+    {/* On a phone the daily pages sit under the thumb; More opens the sidebar as a drawer. */}
+    <nav className="tab-bar md:hidden" aria-label="Quick navigation">
+      {primary.slice(-4).map(({ icon: Icon, label, path }) => <button type="button" key={path} aria-current={isCurrent(path) ? "page" : undefined} onClick={() => { closeMobile(); navigate(path); }}><Icon size={20} aria-hidden="true"/>{label}</button>)}
+      <button ref={menuButtonRef} type="button" aria-label={mobile ? "Close navigation" : "Open navigation"} aria-expanded={mobile} aria-controls="cockpit-navigation" onClick={() => { setMore(true); setMobile(!mobile); }}><Menu size={20} aria-hidden="true"/>More</button>
+    </nav>
   </div>;
 }
 

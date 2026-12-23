@@ -21,7 +21,7 @@ import { FacilityBuilder } from "@/components/builder/FacilityBuilder";
 import { facilityAssets } from "@/lib/cockpit/facilityAssets";
 import { facilityPlant } from "@/lib/cockpit/simulation";
 import { ApiError, describeError, navigate, e2eTestUserId, FACILITIES_CHANGED, SESSION_CHANGED, api, post, patch, remove } from "./api";
-import { CLERK_LIGHT_APPEARANCE, Landing, PublicFrame, StateScreen } from "./PublicScreens";
+import { CLERK_LIGHT_APPEARANCE, HowItWorks, Landing, PublicFrame, StateScreen } from "./PublicScreens";
 import { Recommendation } from "./RecommendationPage";
 import { ThermalGraphPage } from "./ThermalGraphPage";
 import { FacilityIntelligencePage } from "@/components/intelligence/FacilityIntelligencePage";
@@ -562,7 +562,7 @@ function GuidedHelp({ data }: { data: SessionData }) {
     <PageHead eyebrow={`Help / ${ROLE_LABELS[data.me.role]}`} title="Help & tutorials" detail="Learn in the live workspace by performing the required operating actions."/>
     <div className="grid gap-4 lg:grid-cols-[1fr_.8fr]">
       <section className="panel p-6">
-        <div className="flex items-center gap-3"><BookOpen className="text-slate-500" aria-hidden="true"/><div><h2 className="font-semibold">Action-aware tutorial</h2><p className="text-xs text-slate-500">Starts automatically the first time you sign in with a role, and saves progress for that role.</p></div></div>
+        <div className="flex items-center gap-3"><BookOpen className="text-slate-500" aria-hidden="true"/><div><h2 className="font-semibold">Action-aware tutorial</h2><p className="text-xs text-slate-500">Starts by itself the first time you open the page it begins on, and saves progress for each role.</p></div></div>
         <p className="copy">The guide spotlights the real control on each page and advances when you perform its action. It never changes pages on its own: when a step is on another page, it offers a button to open that page. The spotlight never intercepts clicks or hides operating state.</p>
         <div className="mt-5 flex flex-wrap gap-2"><button className="button primary" onClick={restart}><RotateCcw size={15}/>Restart guided tutorial</button></div>
       </section>
@@ -853,10 +853,10 @@ export function CockpitApp(){
   useEffect(()=>{const on=()=>setPath(location.pathname);addEventListener("popstate",on);return()=>removeEventListener("popstate",on)},[]);
   useEffect(()=>{if(path==="/"&&(isSignedIn||testSignedIn))navigate("/portfolio")},[path,isSignedIn,testSignedIn]);
   useEffect(()=>{
-    const publicPath = path === "/" || path === "/demo/sandbox" || path.startsWith("/sign-in") || path.startsWith("/sign-up") || path.startsWith("/guest");
+    const publicPath = path === "/" || path === "/how-it-works" || path === "/demo/sandbox" || path.startsWith("/sign-in") || path.startsWith("/sign-up") || path.startsWith("/guest");
     if (isLoaded && !isSignedIn && !testSignedIn && !publicPath) navigate("/");
   },[isLoaded,isSignedIn,testSignedIn,path]);
-  if(path==="/demo/sandbox")return <SandboxShell/>; if(path.startsWith("/sign-in"))return <Auth/>; if(path.startsWith("/sign-up"))return <Auth up/>; if(path==="/")return <Landing/>;
+  if(path==="/demo/sandbox")return <SandboxShell/>; if(path.startsWith("/sign-in"))return <Auth/>; if(path.startsWith("/sign-up"))return <Auth up/>; if(path==="/how-it-works")return <HowItWorks/>; if(path==="/")return <Landing/>;
   // Invited guests (customer contacts, vendors) see only their conversations,
   // never the cockpit.
   if(path==="/guest"||path.startsWith("/guest/")){
