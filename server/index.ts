@@ -38,6 +38,10 @@ import { registerHandoverRoutes } from "./handover-routes";
 import { CHAT_WEBHOOK_PATHS, registerChatAppRoutes, registerChatWebhookRoutes } from "./chat-routes";
 import { registerMessagingRoutes } from "./messaging-routes";
 import { registerTicketRoutes } from "./ticket-routes";
+import {
+  createAccessVerifier, RESET_HEADER, RESET_PATH, secretMatches, testerConfig, testerGate, testerIdentity, testerRestrictions,
+} from "./tester-mode";
+import { prepareSandbox, resetSandbox } from "./tester-sandbox";
 import { SCENARIO_INCIDENT_KEY_SUFFIX, scenarioRecords } from "../src/lib/cockpit/scenarioRecords";
 import {
   canViewTopology,
@@ -59,7 +63,11 @@ import {
 const app = express();
 const port = Number(process.env.PORT || 5000);
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+// A hosted database closes idle connections when it sleeps; the pool replaces them.
+pool.on("error", (error) => console.error("An idle database connection closed.", error.message));
 const DEMO_ORGANIZATION_ID = "wattr-demo";
+/** Set only on the hosted, invite-only copy. Throws at startup if that copy is misconfigured. */
+const tester = testerConfig();
 const isDatabaseTimestamp = (value: unknown): value is number =>
   Number.isSafeInteger(value) && Number(value) >= 0 && Number(value) <= 2_147_483_647;
 const isScenarioTimestamp = (value: unknown): value is number =>
@@ -394,6 +402,7 @@ async function recordLearningError(input: {
   code: string;
   route?: string | null;
 }) {
+  if (tester) return;
   if (!LEARNING_ERROR_CATEGORIES.has(input.category) || !/^[A-Z0-9_:-]{1,120}$/.test(input.code)) return;
   try {
     await pool.query(
@@ -425,6 +434,7 @@ async function recordLearningEvent(input: {
   properties?: Record<string, string | number | boolean | null>;
   client?: pg.Pool | pg.PoolClient;
 }) {
+  if (tester) return;
   const properties = safeLearningProperties(input.eventName, input.properties);
   if (!LEARNING_EVENT_NAMES.has(input.eventName) || !properties) return;
   const client = input.client ?? pool;
@@ -487,19 +497,41 @@ async function requireLearningViewer(userId: string, res: Response) {
   return membership;
 }
 
+if (tester) {
+  let resetting: Promise<void> | undefined;
+  // The nightly job runs inside Cloudflare and has no signed-in person, so it
+  // proves itself with a secret only it and this server hold.
+  app.post(RESET_PATH, async (req, res) => {
+    if (!secretMatches(req.header(RESET_HEADER), tester.resetSecret)) return res.status(404).json({ error: "Not found" });
+    resetting ??= resetSandbox(pool).finally(() => { resetting = undefined; });
+    await resetting;
+    res.json({ ok: true });
+  });
+  app.use(testerGate(createAccessVerifier(tester)));
+  // Cloudflare normally answers this before it gets here.
+  app.get("/session-check", (_req, res) => { res.status(204).end(); });
+  app.use("/api", (_req, res, next) => {
+    if (resetting) return void res.status(503).json({ error: "The sample data is being refreshed. Try again in a moment." });
+    next();
+  });
+}
+
 // Health checks answer even when the identity provider is missing or down.
 app.get("/api/health", (_req, res) => res.json({ ok: true, service: "wattr-operator-cockpit" }));
 
 // Slack and Teams call these without a Wattr session. They are verified by
 // platform signature over the exact bytes received, so they take the raw body
 // and answer before the session middleware below.
-app.use(CHAT_WEBHOOK_PATHS, express.raw({ type: () => true, limit: "64kb" }));
-registerChatWebhookRoutes({ app, pool, organizationId: DEMO_ORGANIZATION_ID });
+if (!tester) {
+  app.use(CHAT_WEBHOOK_PATHS, express.raw({ type: () => true, limit: "64kb" }));
+  registerChatWebhookRoutes({ app, pool, organizationId: DEMO_ORGANIZATION_ID });
+}
 
 app.use(CLERK_PROXY_PATH, clerkProxyMiddleware());
-app.use("/api/facilities/:facilityId/imports", express.json({ limit: "30mb" }));
+if (!tester) app.use("/api/facilities/:facilityId/imports", express.json({ limit: "30mb" }));
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
+if (tester) app.use(testerRestrictions);
 
 // Public pages and static assets never depend on Clerk. Without a secret key,
 // or when Clerk fails for a request, the request continues signed out and
@@ -509,7 +541,7 @@ const clerk = process.env.CLERK_SECRET_KEY
     publishableKey: publishableKeyFromHost(getClerkProxyHost(req) ?? "", process.env.CLERK_PUBLISHABLE_KEY),
   }))
   : undefined;
-if (!clerk) console.warn("CLERK_SECRET_KEY is not set; authenticated API routes will return 401.");
+if (!clerk && !tester) console.warn("CLERK_SECRET_KEY is not set; authenticated API routes will return 401.");
 app.use((req, res, next) => {
   if (!clerk) return next();
   clerk(req, res, (error?: unknown) => {
@@ -521,6 +553,14 @@ app.use((req, res, next) => {
 type AuthedRequest = Request & { userId?: string };
 
 function requireAuth(req: AuthedRequest, res: Response, next: NextFunction) {
+  if (tester) {
+    const identity = testerIdentity(req);
+    if (!identity) return res.status(401).json({ error: "Unauthorized" });
+    req.userId = identity.userId;
+    // Messages and tickets answer before the staff check below, and a tester
+    // may open one of those links first.
+    return void ensureTesterAccess(identity).then(() => next(), next);
+  }
   if (process.env.NODE_ENV === "test") {
     const testUserId = req.header("x-test-user-id");
     if (testUserId) {
@@ -540,7 +580,44 @@ function requireAuth(req: AuthedRequest, res: Response, next: NextFunction) {
   next();
 }
 
+/**
+ * Everyone who passes the gate was invited, so each gets an ordinary seat: an
+ * operator who can take any demo role, never an administrator or the owner.
+ */
+async function ensureTesterAccess({ userId, displayName }: { userId: string; displayName: string }) {
+  if (await organizationMembership(userId)) return;
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query(
+      "INSERT INTO users (id, display_name) VALUES ($1, $2) ON CONFLICT (id) DO UPDATE SET display_name = EXCLUDED.display_name",
+      [userId, displayName],
+    );
+    await client.query("INSERT INTO user_preferences (user_id, theme) VALUES ($1, 'dark') ON CONFLICT (user_id) DO NOTHING", [userId]);
+    await client.query(
+      `INSERT INTO facility_permissions (user_id, facility_id, can_view, can_operate, can_edit_model)
+       SELECT $1, f.id, true, true, false FROM facilities f WHERE f.organization_id = $2
+       ON CONFLICT (user_id, facility_id) DO NOTHING`,
+      [userId, DEMO_ORGANIZATION_ID],
+    );
+    await client.query(
+      `INSERT INTO memberships (user_id, organization_id, role, is_admin) VALUES ($1, $2, 'OPERATOR', false)
+       ON CONFLICT (user_id, organization_id) DO NOTHING`,
+      [userId, DEMO_ORGANIZATION_ID],
+    );
+    await client.query("COMMIT");
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
 async function ensureDemoAccess(userId: string) {
+  // Testers are admitted above. The code below also makes the first model
+  // administrator the owner, which any tester could become by switching role.
+  if (tester) return;
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
@@ -3571,13 +3648,17 @@ if (process.env.NODE_ENV === "production" || process.env.NODE_ENV === "test" || 
   app.use(vite.middlewares);
 }
 
+if (tester) await prepareSandbox(pool);
+
 void reconcileScenarioBindings().catch((error) => console.error("Scenario record reconciliation failed", error));
-void purgeExpiredLearningRecords().catch(() => {});
-const learningRetentionTimer = setInterval(() => {
-  lastLearningPurgeAt = 0;
+if (!tester) {
   void purgeExpiredLearningRecords().catch(() => {});
-}, 60 * 60 * 1000);
-learningRetentionTimer.unref();
+  const learningRetentionTimer = setInterval(() => {
+    lastLearningPurgeAt = 0;
+    void purgeExpiredLearningRecords().catch(() => {});
+  }, 60 * 60 * 1000);
+  learningRetentionTimer.unref();
+}
 
 app.use((error: unknown, req: Request, res: Response, _next: NextFunction) => {
   console.error(error);
@@ -3591,6 +3672,11 @@ app.use((error: unknown, req: Request, res: Response, _next: NextFunction) => {
   res.status(500).json({ error: "Internal server error" });
 });
 
-app.listen(port, "0.0.0.0", () => {
+const listener = app.listen(port, "0.0.0.0", () => {
   console.log(`Wattr Operator Cockpit listening on ${port}`);
+});
+// As a container's only process, Node ignores a stop request unless told otherwise.
+if (tester) process.once("SIGTERM", () => {
+  listener.close(() => process.exit(0));
+  setTimeout(() => process.exit(0), 5_000).unref();
 });

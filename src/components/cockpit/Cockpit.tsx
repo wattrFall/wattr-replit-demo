@@ -36,6 +36,7 @@ import { HandoverPage } from "@/components/handover/HandoverPage";
 import { GuestInvite, GuestMessages, MessagesPage } from "@/components/messages/MessagesPage";
 import { TicketsPage } from "@/components/tickets/TicketsPage";
 import { showsLightTheme } from "./ui";
+import { TESTER_MODE } from "@/lib/testerMode";
 
 type PortfolioSort = "attention" | "risk" | "power" | "cooling" | "efficiency" | "recommendation";
 type PortfolioFilter = "all" | "attention" | "nominal" | "recommendation";
@@ -236,7 +237,7 @@ function Operations({ data, facility }: { data: SessionData; facility: Facility 
   return <Shell data={data} facility={facility}>
     <PageHead eyebrow={`Facility / ${facility.id.toUpperCase()} / Operations`} title={facility.name} detail={`${facility.location} · deterministic GPU Training Ramp · ${facility.provenance}`} action={<Status tone="warn">REPLAY-CONTROLLED</Status>}/>
     <ReplayBar/>
-    {data.me.role === "OPERATOR" && <OperatorTestSession facility={facility} elapsedS={snapshot.elapsedS}/>}
+    {data.me.role === "OPERATOR" && !TESTER_MODE && <OperatorTestSession facility={facility} elapsedS={snapshot.elapsedS}/>}
     <MetricStrip label="Facility figures">
       <Metric label="IT power" value={snapshot.itPowerKw.toLocaleString()} unit="kW" sub={`GPU ramp at ${snapshot.workloadPercent}%`} onClick={() => navigate(`/facilities/${facility.id}/intelligence?view=power&metric=rack_power_kw&at=${snapshot.simulatedAt}`)} help="The modeled electrical load used by computing equipment. It is the main heat input to this scenario."/>
       <Metric label="Total facility" value={snapshot.totalPowerKw.toLocaleString()} unit="kW" sub="physical power balance" help="IT power plus modeled cooling and facility overhead at this replay instant."/>
@@ -757,6 +758,7 @@ function ProtectedRoutes({path, data}:{path:string; data: SessionData}){
   useEffect(()=>{if(path==="/portfolio"&&data.me.role!=="PORTFOLIO_MANAGER"&&data.facilities[0])navigate(defaultPath)},[data.me.role,data.facilities,path,defaultPath]);
   if(path==="/admin"&&!data.me.is_admin)return <Shell data={data}><PageHead eyebrow="Access" title="Workspace unavailable" detail="This workspace is not present in your authorized navigation."/></Shell>;
   if(path==="/admin")return <AccessAdministration data={data}/>;
+  if(TESTER_MODE&&(path==="/learning"||path.endsWith("/import")))return <Shell data={data}><PageHead eyebrow="Sample environment" title="Not part of this test" detail="Uploads and usage tracking are turned off in this environment."/></Shell>;
   if(path==="/learning"&&data.me.role!=="PORTFOLIO_MANAGER"&&!data.me.is_admin)return <Shell data={data}><PageHead eyebrow="Access" title="Learning outcomes unavailable" detail="Organization learning summaries require manager or administrator access."/></Shell>;
   if(path==="/learning")return <LearningOutcomes data={data}/>;
   if(path==="/portfolio"&&data.me.role!=="PORTFOLIO_MANAGER"&&data.facilities[0])return <div className="grid min-h-screen place-items-center bg-[#0a1018] text-cyan-300">Opening your authorized workspace…</div>;
@@ -844,19 +846,24 @@ function ProtectedApp({path}:{path:string}){
     }}
   ><ProtectedRoutes path={path} data={data}/></GuidanceProvider></ThemeProvider>;
 }
+/** Cloudflare Access has already signed in anyone who can load the invite-only build. */
+const useSignedIn: () => { isSignedIn?: boolean; isLoaded: boolean } = TESTER_MODE ? () => ({ isSignedIn: true, isLoaded: true }) : useUser;
+
 export function CockpitApp(){
-  const [path,setPath]=useState(location.pathname),{isSignedIn,isLoaded}=useUser(),[signInSlow,setSignInSlow]=useState(false);
+  const [path,setPath]=useState(location.pathname),{isSignedIn,isLoaded}=useSignedIn(),[signInSlow,setSignInSlow]=useState(false);
   // If the sign-in service never answers, say so rather than leaving a blank page.
   useEffect(()=>{if(isLoaded)return;const timer=setTimeout(()=>setSignInSlow(true),8000);return()=>clearTimeout(timer);},[isLoaded]);
-  const testSignedIn = Boolean(e2eTestUserId());
+  const testSignedIn = TESTER_MODE || Boolean(e2eTestUserId());
   useScenarioClock();
   useEffect(()=>{const on=()=>setPath(location.pathname);addEventListener("popstate",on);return()=>removeEventListener("popstate",on)},[]);
-  useEffect(()=>{if(path==="/"&&(isSignedIn||testSignedIn))navigate("/portfolio")},[path,isSignedIn,testSignedIn]);
+  useEffect(()=>{if((path==="/"||(TESTER_MODE&&path.startsWith("/sign-")))&&(isSignedIn||testSignedIn))navigate("/portfolio")},[path,isSignedIn,testSignedIn]);
   useEffect(()=>{
     const publicPath = path === "/" || path === "/how-it-works" || path === "/demo/sandbox" || path.startsWith("/sign-in") || path.startsWith("/sign-up") || path.startsWith("/guest");
     if (isLoaded && !isSignedIn && !testSignedIn && !publicPath) navigate("/");
   },[isLoaded,isSignedIn,testSignedIn,path]);
-  if(path==="/demo/sandbox")return <SandboxShell/>; if(path.startsWith("/sign-in"))return <Auth/>; if(path.startsWith("/sign-up"))return <Auth up/>; if(path==="/how-it-works")return <HowItWorks/>; if(path==="/")return <Landing/>;
+  if(path==="/demo/sandbox")return <SandboxShell/>;
+  if(TESTER_MODE&&(path==="/"||path.startsWith("/sign-")))return <StateScreen kind="loading" title="Opening your workspace" body="Loading the sample facility."/>;
+  if(path.startsWith("/sign-in"))return <Auth/>; if(path.startsWith("/sign-up"))return <Auth up/>; if(path==="/how-it-works")return <HowItWorks/>; if(path==="/")return <Landing/>;
   // Invited guests (customer contacts, vendors) see only their conversations,
   // never the cockpit.
   if(path==="/guest"||path.startsWith("/guest/")){

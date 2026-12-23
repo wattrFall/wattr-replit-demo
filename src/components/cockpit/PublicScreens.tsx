@@ -7,6 +7,7 @@
 import { useEffect, type ReactNode } from "react";
 import { AlertTriangle, Lock } from "lucide-react";
 import { StatusMark } from "@/components/tickets/StatusMark";
+import { TESTER_MODE } from "@/lib/testerMode";
 import type { TicketStatus } from "@/lib/tickets/tickets";
 import { navigate } from "./api";
 import { ChatStory } from "./ChatStory";
@@ -103,7 +104,7 @@ export function Landing() {
 export function HowItWorks() {
   return <PublicFrame>
     <div className="landing how-it-works">
-      <header><Brand/><button type="button" className="text-link" onClick={() => navigate("/")}>Back to the front page</button></header>
+      <header><Brand/><button type="button" className="text-link" onClick={() => navigate("/")}>{TESTER_MODE ? "Back to the app" : "Back to the front page"}</button></header>
       <main>
         <h1>How a chat message becomes a finished job</h1>
         <ChatStory/>

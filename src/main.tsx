@@ -3,15 +3,17 @@ import { ClerkProvider } from "@clerk/react";
 import { publishableKeyFromHost } from "@clerk/react/internal";
 import { shadcn } from "@clerk/themes";
 import App from "./App";
+import { TesterSession } from "./components/cockpit/TesterSession";
+import { TESTER_MODE } from "./lib/testerMode";
 import "./index.css";
 
-const publishableKey = publishableKeyFromHost(
+function ClerkApp() {
+  const publishableKey = publishableKeyFromHost(
   window.location.hostname,
   import.meta.env.VITE_CLERK_PUBLISHABLE_KEY,
 );
 const proxyUrl = import.meta.env.VITE_CLERK_PROXY_URL;
-
-createRoot(document.getElementById("root")!).render(
+  return (
   <ClerkProvider
     publishableKey={publishableKey}
     proxyUrl={proxyUrl}
@@ -39,5 +41,10 @@ createRoot(document.getElementById("root")!).render(
     }}
   >
     <App />
-  </ClerkProvider>,
+  </ClerkProvider>
+  );
+}
+
+createRoot(document.getElementById("root")!).render(
+  TESTER_MODE ? <TesterSession><App /></TesterSession> : <ClerkApp />,
 );

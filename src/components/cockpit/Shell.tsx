@@ -14,6 +14,11 @@ import { ApiError, clearTestIdentity, describeError, navigate, post, SESSION_CHA
 import { Floating, useDismiss } from "./Floating";
 import type { Facility, SessionData } from "./types";
 import { Brand, ContextualHelp, mono, Segmented, ThemeControl } from "./ui";
+import { SIGN_OUT_PATH, TESTER_MODE } from "@/lib/testerMode";
+import { SampleDataNotice } from "./TesterSession";
+
+/** The invite-only build has no Clerk provider; Cloudflare Access signs people out. */
+const useClerkSignOut: () => () => Promise<unknown> = TESTER_MODE ? () => async () => {} : () => { const clerk = useClerk(); return () => clerk.signOut(); };
 
 export const ROLE_LABELS: Record<Role, string> = {
   PORTFOLIO_MANAGER: "Portfolio manager",
@@ -37,7 +42,7 @@ type Sentiment = "POSITIVE" | "NEUTRAL" | "NEGATIVE";
  * enter learning records.
  */
 function AccountMenu({ data, facility, onNavigate }: { data: SessionData; facility?: Facility; onNavigate: () => void }) {
-  const clerk = useClerk();
+  const clerkSignOut = useClerkSignOut();
   const [open, setOpen] = useState(false);
   const [view, setView] = useState<"menu" | "feedback">("menu");
   const [busy, setBusy] = useState(false);
@@ -79,9 +84,10 @@ function AccountMenu({ data, facility, onNavigate }: { data: SessionData; facili
   };
 
   const signOut = async () => {
+    if (TESTER_MODE) return location.assign(SIGN_OUT_PATH);
     clearTestIdentity();
     try {
-      await clerk.signOut();
+      await clerkSignOut();
     } catch {
       // Clerk is unavailable in local development; the development sign-in is already cleared.
     }
@@ -103,7 +109,7 @@ function AccountMenu({ data, facility, onNavigate }: { data: SessionData; facili
   };
 
   const initials = data.me.display_name.split(/\s+/).map((word) => word.charAt(0)).join("").slice(0, 2).toUpperCase();
-  const learning = data.me.role === "PORTFOLIO_MANAGER" || data.me.is_admin;
+  const learning = !TESTER_MODE && (data.me.role === "PORTFOLIO_MANAGER" || data.me.is_admin);
 
   return <>
     <button ref={triggerRef} type="button" className="account-trigger" aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? panelId : undefined} onClick={() => open ? close() : setOpen(true)}>
@@ -134,7 +140,7 @@ function AccountMenu({ data, facility, onNavigate }: { data: SessionData; facili
           <ThemeControl/>
         </section>
         <section className="account-section">
-          <button type="button" className="account-item" onClick={() => setView("feedback")}><MessageSquare size={15} aria-hidden="true"/>Send feedback</button>
+          {!TESTER_MODE && <button type="button" className="account-item" onClick={() => setView("feedback")}><MessageSquare size={15} aria-hidden="true"/>Send feedback</button>}
           {data.me.is_admin && <button type="button" className="account-item" onClick={() => go("/admin")}><Users size={15} aria-hidden="true"/>Access administration</button>}
           {learning && <button type="button" className="account-item" onClick={() => go("/learning")}><Activity size={15} aria-hidden="true"/>Learning outcomes</button>}
           <button type="button" className="account-item" onClick={signOut}><LogOut size={15} aria-hidden="true"/>Sign out</button>
@@ -203,7 +209,7 @@ function navigation(data: SessionData, active?: Facility): { primary: NavItem[];
     // Everyone with access to the facility can build for now; build permissions come later.
     { label: "Build", items: [
       { icon: Boxes, label: "Facility builder", path: at("builder") },
-      { icon: FileUp, label: "Import engineering data", path: at("import") },
+      ...when(!TESTER_MODE, { icon: FileUp, label: "Import engineering data", path: at("import") }),
       ...when(active.can_edit_model, { icon: SlidersHorizontal, label: "Model Studio", path: at("model") }),
     ] },
     { label: "Records", items: [
@@ -284,7 +290,7 @@ export function Shell({ data, facility, children }: { data: SessionData; facilit
       </nav>
       <div className="sidebar-footer"><AccountMenu data={data} facility={facility} onNavigate={closeMobile}/></div>
     </aside>
-    <main id="main-content" tabIndex={-1} className="cockpit-main md:pl-[232px]"><div className="mx-auto max-w-[1440px] px-4 py-4 md:px-10 md:py-8">{children}</div></main>
+    <main id="main-content" tabIndex={-1} className="cockpit-main md:pl-[232px]"><div className="mx-auto max-w-[1440px] px-4 py-4 md:px-10 md:py-8">{TESTER_MODE && <SampleDataNotice/>}{children}</div></main>
     {/* On a phone the daily pages sit under the thumb; More opens the sidebar as a drawer. */}
     <nav className="tab-bar md:hidden" aria-label="Quick navigation">
       {primary.slice(-4).map(({ icon: Icon, label, path }) => <button type="button" key={path} aria-current={isCurrent(path) ? "page" : undefined} onClick={() => { closeMobile(); navigate(path); }}><Icon size={20} aria-hidden="true"/>{label}</button>)}

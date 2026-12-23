@@ -33,6 +33,10 @@ Facility channel, threads on incidents and actions, direct messages and groups, 
 
 Trouble (severity 1–3), remote hands and interconnection tickets with due times, customer permission before work on customer equipment, and a discussion thread each. Any message can become a ticket in one step, and the guest who asked can follow it. See [docs/tickets.md](docs/tickets.md).
 
+## Tester environment
+
+An invite-only, sample-data copy runs on Cloudflare behind an emailed sign-in code. See [deploy/cloudflare/README.md](deploy/cloudflare/README.md).
+
 ## Runtime foundations
 
 - Clerk provides the operator session.

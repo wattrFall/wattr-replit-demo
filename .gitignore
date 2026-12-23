@@ -4,3 +4,7 @@ dist/
 .env
 .env.*
 !.env.example
+deploy/cloudflare/image/
+deploy/cloudflare/.secrets
+deploy/cloudflare/.state.json
+deploy/cloudflare/.cloudflare/

@@ -6,6 +6,7 @@ import type { Facility, SessionData } from "@/components/cockpit/types";
 import { PageHead, Segmented, Status, mono } from "@/components/cockpit/ui";
 import { handoverHeadline, type ActionPriority, type HandoverContents } from "@/lib/handover/handover";
 import type { ChatMessage } from "@/lib/handover/chat";
+import { TESTER_MODE } from "@/lib/testerMode";
 
 type Person = { id: string; name: string; role: string };
 type Action = {
@@ -107,10 +108,10 @@ export function HandoverPage({ data, facility }: { data: SessionData; facility: 
         <NextHandover facility={facility} payload={payload} onIssued={load}/>
       </div>
       <PastHandovers handovers={payload.handovers} userId={payload.userId}/>
-      <details className="page-section">
+      {!TESTER_MODE && <details className="page-section">
         <summary>Use it from Teams or Slack</summary>
         <ChatBotPanel facility={facility} refreshKey={payload}/>
-      </details>
+      </details>}
     </>}
     </div>
   </Shell>;
