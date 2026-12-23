@@ -553,7 +553,7 @@ async function ensureDemoAccess(userId: string) {
       [userId, "Wattr User"],
     );
     await client.query(
-      "INSERT INTO user_preferences (user_id) VALUES ($1) ON CONFLICT (user_id) DO NOTHING",
+      "INSERT INTO user_preferences (user_id, theme) VALUES ($1, 'dark') ON CONFLICT (user_id) DO NOTHING",
       [userId],
     );
     // Replit project collaboration and Wattr product authorization are separate.
@@ -810,7 +810,7 @@ app.post("/api/admin/memberships", requireAuth, async (req: AuthedRequest, res) 
       [userId, email ?? null, displayName ?? null],
     );
     await client.query(
-      "INSERT INTO user_preferences (user_id) VALUES ($1) ON CONFLICT (user_id) DO NOTHING",
+      "INSERT INTO user_preferences (user_id, theme) VALUES ($1, 'dark') ON CONFLICT (user_id) DO NOTHING",
       [userId],
     );
     await client.query(

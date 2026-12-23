@@ -562,7 +562,7 @@ function GuidedHelp({ data }: { data: SessionData }) {
     <PageHead eyebrow={`Help / ${ROLE_LABELS[data.me.role]}`} title="Help & tutorials" detail="Learn in the live workspace by performing the required operating actions."/>
     <div className="grid gap-4 lg:grid-cols-[1fr_.8fr]">
       <section className="panel p-6">
-        <div className="flex items-center gap-3"><BookOpen className="text-slate-500" aria-hidden="true"/><div><h2 className="font-semibold">Action-aware tutorial</h2><p className="text-xs text-slate-500">Starts automatically the first time you sign in with a role, and saves progress for that role.</p></div></div>
+        <div className="flex items-center gap-3"><BookOpen className="text-slate-500" aria-hidden="true"/><div><h2 className="font-semibold">Action-aware tutorial</h2><p className="text-xs text-slate-500">Starts by itself the first time you open the page it begins on, and saves progress for each role.</p></div></div>
         <p className="copy">The guide spotlights the real control on each page and advances when you perform its action. It never changes pages on its own: when a step is on another page, it offers a button to open that page. The spotlight never intercepts clicks or hides operating state.</p>
         <div className="mt-5 flex flex-wrap gap-2"><button className="button primary" onClick={restart}><RotateCcw size={15}/>Restart guided tutorial</button></div>
       </section>

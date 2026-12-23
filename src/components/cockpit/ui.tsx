@@ -43,13 +43,13 @@ export function applyTheme(theme: ThemePreference) {
   root.style.colorScheme = theme === "system" ? "light dark" : theme;
 }
 
-/** The appearance remembered in this browser, or "system". */
+/** The appearance remembered in this browser. Dark is what a first visit sees. */
 export function storedTheme(): ThemePreference {
   try {
     const value = localStorage.getItem(THEME_STORAGE_KEY);
-    return value === "light" || value === "dark" ? value : "system";
+    return value === "light" || value === "system" ? value : "dark";
   } catch {
-    return "system";
+    return "dark";
   }
 }
 

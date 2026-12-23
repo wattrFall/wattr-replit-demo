@@ -5,7 +5,8 @@ import { Shell } from "@/components/cockpit/Shell";
 import { PublicFrame, StateScreen } from "@/components/cockpit/PublicScreens";
 import type { Facility, SessionData } from "@/components/cockpit/types";
 import { BackButton, Brand, PageHead, Status, mono, shortName, useNarrow } from "@/components/cockpit/ui";
-import { StatusMark, TicketBanner, TicketFromMessage } from "@/components/tickets/TicketsPage";
+import { StatusMark } from "@/components/tickets/StatusMark";
+import { TicketBanner, TicketFromMessage } from "@/components/tickets/TicketsPage";
 import { STATUS_LABELS, ticketNumber, type TicketStatus } from "@/lib/tickets/tickets";
 
 type Kind = "CHANNEL" | "RECORD" | "DIRECT" | "GROUP";

@@ -64,7 +64,9 @@ export function GuidanceProvider({ role, facilityId, initialStep, initialComplet
 }) {
   const steps = stepsByRole[role];
   const [stepIndex, setStepIndex] = useState(Math.min(initialStep, Math.max(steps.length - 1, 0)));
-  const [open, setOpen] = useState(!initialComplete);
+  const [open, setOpen] = useState(false);
+  // An unfinished tutorial waits for the page its next step is on, so it never covers another page.
+  const waitingRef = useRef(!initialComplete);
   const [rect, setRect] = useState<DOMRect | null>(null);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
@@ -90,6 +92,11 @@ export function GuidanceProvider({ role, facilityId, initialStep, initialComplet
   }, []);
   const stepPath = current ? tutorialRouteFor(current.route, facilityId) : "";
   const onStepPage = path === stepPath;
+  useEffect(() => {
+    if (!onStepPage || !waitingRef.current) return;
+    waitingRef.current = false;
+    setOpen(true);
+  }, [onStepPage]);
 
   const locate = useCallback(() => {
     if (!open || !current) return;
@@ -150,6 +157,7 @@ export function GuidanceProvider({ role, facilityId, initialStep, initialComplet
   }, [current, open, persist, stepIndex, steps.length]);
   const restart = useCallback(() => {
     originRef.current = document.activeElement as HTMLElement | null;
+    waitingRef.current = false;
     setOpen(true); setNotice("Tutorial restarted at step 1."); void persist(0, false);
   }, [persist]);
   useEffect(() => {
