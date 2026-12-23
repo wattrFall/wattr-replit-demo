@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { openDisposableTestPool } from "./disposable-test-pool";
 import { blockDestructiveQaUntilIsolated, disposableTarget, fixtureProofSql, verifyDisposableTarget } from "./disposable-test-db";
 
 const id = "a".repeat(32);
@@ -61,4 +62,20 @@ test("unreachable proof fails closed without logging credentials", async () => {
 test("even a canonical fixture descriptor cannot enable the destructive QA path", () => {
   assert.throws(() => blockDestructiveQaUntilIsolated(good), /disabled until the isolated database runner/);
   assert.throws(() => blockDestructiveQaUntilIsolated({}), /marked disposable local fixture/);
+});
+
+test("actual direct-test pool entry blocks even a valid target before construction", async () => {
+  const previousLease = process.env.WATTR_QA_FIXTURE_ID;
+  const previousUrl = process.env.DATABASE_URL;
+  // The helper cannot open a DB: its only statement calls the unconditional blocker.
+  try {
+    process.env.WATTR_QA_FIXTURE_ID = good.WATTR_QA_FIXTURE_ID;
+    process.env.DATABASE_URL = good.DATABASE_URL;
+    await assert.rejects(openDisposableTestPool(), /disabled until the isolated database runner/);
+  } finally {
+    if (previousLease === undefined) delete process.env.WATTR_QA_FIXTURE_ID;
+    else process.env.WATTR_QA_FIXTURE_ID = previousLease;
+    if (previousUrl === undefined) delete process.env.DATABASE_URL;
+    else process.env.DATABASE_URL = previousUrl;
+  }
 });
