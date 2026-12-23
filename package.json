@@ -28,6 +28,7 @@
     "test:tester-worker": "tsx scripts/test-tester-worker.ts",
     "test:tester-setup": "tsx scripts/test-tester-setup.ts",
     "test:disposable-guard": "tsx --test scripts/test-disposable-test-db.ts",
+    "test:disposable-fixture-smoke": "sh scripts/prove-disposable-qa-fixture.sh",
     "test:product-learning": "tsx scripts/assert-disposable-test-db.ts",
     "test:browser": "playwright install chromium && npm run db:setup && npm run build && tsx scripts/test-browser-flow.ts",
     "test:performance": "npm run build && tsx scripts/test-performance.ts",
