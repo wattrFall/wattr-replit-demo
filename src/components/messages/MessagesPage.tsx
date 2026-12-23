@@ -4,8 +4,8 @@ import { api, describeError, navigate, post } from "@/components/cockpit/api";
 import { Shell } from "@/components/cockpit/Shell";
 import { PublicFrame, StateScreen } from "@/components/cockpit/PublicScreens";
 import type { Facility, SessionData } from "@/components/cockpit/types";
-import { BackButton, Brand, PageHead, Status, mono, useNarrow } from "@/components/cockpit/ui";
-import { TicketBanner, TicketFromMessage } from "@/components/tickets/TicketsPage";
+import { BackButton, Brand, PageHead, Status, mono, shortName, useNarrow } from "@/components/cockpit/ui";
+import { StatusMark, TicketBanner, TicketFromMessage } from "@/components/tickets/TicketsPage";
 import { STATUS_LABELS, ticketNumber, type TicketStatus } from "@/lib/tickets/tickets";
 
 type Kind = "CHANNEL" | "RECORD" | "DIRECT" | "GROUP";
@@ -35,7 +35,6 @@ const SECURITY_NOTE = "Encrypted at rest. Every read is checked against this con
 
 const time = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 const day = (iso: string) => new Date(iso).toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" });
-const kindLabel: Record<Kind, string> = { CHANNEL: "Facility channel", RECORD: "Record thread", DIRECT: "Direct message", GROUP: "Group" };
 
 /** Polls while the tab is visible, and once more when it comes back. */
 function usePoll(callback: () => void, ms: number) {
@@ -114,14 +113,12 @@ export function MessagesPage({ data, facility }: { data: SessionData; facility: 
       eyebrow="Secure messages"
       title="Messages"
       detail="Reach the people on this facility, keep discussion with the incident or action it's about, and bring a customer's contact or a vendor into one conversation as a guest."
+      action={<button type="button" className="button primary" aria-expanded={composing} onClick={() => setComposing((open) => !open)}><Plus size={15} aria-hidden="true"/>New message</button>}
     />}
     {error && <section className="panel mb-4 p-4 text-sm text-red-300" role="alert">{error}</section>}
-    <div className="grid gap-4 lg:grid-cols-[320px_minmax(0,1fr)]">
-      {!reading && <section className="panel overflow-hidden lg:self-start" aria-labelledby="conversations-title">
-        <div className="flex items-center justify-between gap-2 border-b border-slate-800 p-4">
-          <h2 id="conversations-title" className="font-semibold">Conversations</h2>
-          <button type="button" className="button secondary min-h-0 px-2.5 py-1.5 text-xs" onClick={() => setComposing((open) => !open)}><Plus size={14}/>New message</button>
-        </div>
+    <div className={narrow ? "" : "message-split"}>
+      {!reading && <section className="conversation-list" aria-labelledby="conversations-title">
+        <h2 id="conversations-title" className="sr-only">Conversations</h2>
         {composing && <NewConversation facility={facility} onDone={(id) => { setComposing(false); selectConversation(id); void load(); }} onCancel={() => setComposing(false)}/>}
         {list ? <ConversationList list={list} selected={current} mode="staff"/> : !error && <p className="p-4 text-sm text-slate-500">Loading…</p>}
       </section>}
@@ -145,26 +142,26 @@ function ConversationList({ list, selected, mode }: { list: Summary[]; selected:
     ];
   return <nav aria-label="Conversations">
     {groups.map(([label, items]) => <Fragment key={label}>
-      <p className="eyebrow px-4 pb-1 pt-3">{label}</p>
+      <p className="eyebrow px-3 pb-1 pt-4">{label}</p>
       {items.map((item) => <button
         key={item.id}
         type="button"
         aria-current={item.id === selected ? "true" : undefined}
         onClick={() => selectConversation(item.id)}
-        className={`flex w-full items-start gap-3 border-b border-slate-800/70 px-4 py-3 text-left ${item.id === selected ? "bg-cyan-400/5" : "hover:bg-slate-800/30"}`}
+        className="conversation-row"
       >
         <span className="mt-0.5 text-slate-500" aria-hidden="true">{item.kind === "CHANNEL" ? <Hash size={15}/> : item.kind === "GROUP" ? <Users size={15}/> : item.recordKind === "TICKET" ? <Ticket size={15}/> : item.kind === "RECORD" ? <ArrowRight size={15}/> : <MessagesSquare size={15}/>}</span>
         <span className="min-w-0 flex-1">
           <span className="flex items-center gap-2">
             <b className={`truncate text-sm ${item.unread ? "text-slate-100" : "text-slate-300"}`}>{item.title}</b>
-            {item.guests > 0 && mode === "staff" && <Status tone="warn">Guest</Status>}
+            {item.guests > 0 && mode === "staff" && <span className="guest-tag">Guest</span>}
           </span>
           {mode === "guest" && <small className="block text-xs text-slate-500">{item.facilityName}</small>}
           <small className="mt-0.5 block truncate text-xs text-slate-500">
-            {item.lastMessage ? `${item.lastMessage.author}: ${item.lastMessage.preview}` : "No messages yet"}
+            {item.lastMessage ? `${shortName(item.lastMessage.author)}: ${item.lastMessage.preview}` : "No messages yet"}
           </small>
         </span>
-        {item.unread > 0 && <span className="status" aria-label={`${item.unread} unread`}>{item.unread > 99 ? "99+" : item.unread}</span>}
+        {item.unread > 0 && <span className="unread-count" aria-label={`${item.unread} unread`}>{item.unread > 99 ? "99+" : item.unread}</span>}
       </button>)}
       {!items.length && <p className="px-4 pb-3 text-xs text-slate-600">{label === "On records" ? "Use Discuss on an incident or action, or create a ticket, to start one." : "None yet."}</p>}
     </Fragment>)}
@@ -193,7 +190,7 @@ function NewConversation({ facility, onDone, onCancel }: { facility: Facility; o
       setBusy(false);
     }
   };
-  return <form className="border-b border-slate-800 p-4" onSubmit={submit} aria-label="New message">
+  return <form className="rounded-lg bg-slate-900 p-4" onSubmit={submit} aria-label="New message">
     <fieldset>
       <legend className="label">Who to message</legend>
       <div className="mt-2 max-h-48 space-y-1 overflow-y-auto">
@@ -311,12 +308,11 @@ function ConversationView({ conversationId, mode, onActivity }: { conversationId
   const ticketByMessage = new Map(thread.tickets.map((ticket) => [ticket.messageId, ticket]));
   const link = mode === "staff" ? recordPath(conversation) : null;
   let previousDay = "";
-  return <section className="panel conversation flex min-h-[560px] flex-col overflow-hidden" aria-labelledby="conversation-title">
-    <header className="border-b border-slate-800 p-4">
+  return <section className="conversation flex min-h-[560px] flex-col overflow-hidden" aria-labelledby="conversation-title">
+    <header className="conversation-head">
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0">
-          <p className="eyebrow">{kindLabel[conversation.kind]}{mode === "guest" ? ` · ${conversation.facilityName}` : ""}</p>
-          <h2 id="conversation-title" className="mt-1 truncate text-lg font-semibold">{conversation.title}</h2>
+        <div className="min-w-0 flex-1">
+          <h2 id="conversation-title" className="truncate text-lg font-semibold">{conversation.title}</h2>
           <p className="mt-1 text-xs text-slate-500">
             {thread.audience ?? `${thread.members.length} ${thread.members.length === 1 ? "person" : "people"}`}
             {guests.length > 0 && <span className="text-amber-300"> · {guests.length} guest{guests.length === 1 ? "" : "s"}: {guests.map((guest) => guest.name).join(", ")}</span>}
@@ -327,7 +323,7 @@ function ConversationView({ conversationId, mode, onActivity }: { conversationId
           <button type="button" className="button secondary min-h-0 px-2.5 py-1.5 text-xs" aria-expanded={showMembers} onClick={() => setShowMembers((open) => !open)}><Users size={14}/>People</button>
         </div>
       </div>
-      <p className={`mt-2 items-start gap-1.5 text-xs text-slate-500 ${mode === "guest" || showMembers ? "flex" : "flex max-sm:hidden"}`}><Lock size={12} className="mt-0.5 shrink-0" aria-hidden="true"/>{SECURITY_NOTE}</p>
+      <p className={`mt-2 items-start gap-1.5 text-xs text-slate-500 ${mode === "guest" || showMembers ? "flex" : "hidden"}`}><Lock size={12} className="mt-0.5 shrink-0" aria-hidden="true"/>{SECURITY_NOTE}</p>
       {mode === "guest" && <p className="mt-1 text-xs text-amber-300">You are a guest. You see only conversations you were invited into, and the facility can remove your access.</p>}
       {showMembers && <MembersPanel thread={thread} onChanged={() => refresh(lastAt)}/>}
       {conversation.recordKind === "TICKET" && conversation.recordId && <TicketBanner ticketId={conversation.recordId} mode={mode} refreshKey={messages.length}/>}
@@ -336,7 +332,7 @@ function ConversationView({ conversationId, mode, onActivity }: { conversationId
         <a className="text-link" href={`/facilities/${conversation.facilityId}/tickets?t=${created.id}`} onClick={(event) => { event.preventDefault(); navigate(`/facilities/${conversation.facilityId}/tickets?t=${created.id}`); }}>Open ticket <ArrowRight size={13}/></a>
       </p>}
     </header>
-    <ol className="flex-1 space-y-3 overflow-y-auto p-4" aria-label="Messages" aria-live="polite">
+    <ol className="message-list" aria-label="Messages" aria-live="polite">
       {messages.map((message) => {
         const messageDay = day(message.createdAt);
         const divider = messageDay !== previousDay;
@@ -346,39 +342,33 @@ function ConversationView({ conversationId, mode, onActivity }: { conversationId
         const ticketHref = ticket ? (mode === "staff" ? `/facilities/${conversation.facilityId}/tickets?t=${ticket.id}` : ticket.threadId ? `/guest?c=${ticket.threadId}` : null) : null;
         return <Fragment key={message.id}>
           {divider && <li className="py-1 text-center text-xs text-slate-600" aria-hidden="true">{messageDay}</li>}
-          <li id={`message-${message.id}`} className={`group max-w-[85%] scroll-mt-4 ${own ? "ml-auto" : ""}`}>
-            <p className={`flex flex-wrap items-center gap-x-1 text-xs ${own ? "justify-end" : ""} text-slate-500`}>
-              <b className="font-medium text-slate-300">{own ? "You" : message.authorName}</b>
-              {message.authorKind === "GUEST" && <span className="text-amber-300">guest</span>}
-              <span>· {time(message.createdAt)}</span>
-              {you.canCreateTickets && !ticket && !message.unreadable && <button
-                type="button"
-                className="text-link ml-2 text-xs max-sm:hidden sm:opacity-0 sm:focus:opacity-100 sm:group-hover:opacity-100"
-                onClick={() => setTicketFrom(message.id)}
-                aria-label={`Create a ticket from ${own ? "your" : `${message.authorName}'s`} message at ${time(message.createdAt)}`}
-              ><Ticket size={12}/>Create ticket</button>}
-            </p>
-            <div className={`mt-1 whitespace-pre-wrap break-words rounded-md px-3 py-2 text-sm ${own ? "bg-cyan-400/10 text-cyan-50" : "bg-slate-800/60 text-slate-200"} ${message.id === focusMessage ? "ring-1 ring-cyan-400/60" : ""}`}>
-              {message.unreadable
-                ? <i className="text-slate-500">This message cannot be decrypted with the current key.</i>
-                : <MessageBody text={message.body ?? ""} facilityId={conversation.facilityId} linkRecords={mode === "staff"}/>}
+          <li id={`message-${message.id}`} className={`message ${message.id === focusMessage ? "focused" : ""}`}>
+            <span className="message-avatar" aria-hidden="true">{message.authorName.split(/\s+/).map((word) => word.charAt(0)).join("").replace(/[^A-Za-z]/g, "").slice(0, 2).toUpperCase()}</span>
+            <div className="min-w-0 flex-1">
+              <p className="message-head">
+                <b>{own ? "You" : shortName(message.authorName)}</b>
+                {message.authorKind === "GUEST" && <span className="guest-tag">Guest</span>}
+                <time dateTime={message.createdAt}>{time(message.createdAt)}</time>
+              </p>
+              <div className="message-body">
+                {message.unreadable
+                  ? <i className="text-slate-500">This message cannot be decrypted with the current key.</i>
+                  : <MessageBody text={message.body ?? ""} facilityId={conversation.facilityId} linkRecords={mode === "staff"}/>}
+              </div>
+              {ticket && (ticketHref
+                ? <a className="ticket-chip" href={ticketHref} onClick={(event) => { event.preventDefault(); navigate(ticketHref); }}><StatusMark status={ticket.status}/><b>{ticketNumber(ticket.number)}</b>{STATUS_LABELS[ticket.status]}</a>
+                : <span className="ticket-chip"><StatusMark status={ticket.status}/><b>{ticketNumber(ticket.number)}</b>{STATUS_LABELS[ticket.status]}</span>)}
+              {/* A guest's message is usually a request, so its button is always in view. */}
+              {you.canCreateTickets && !ticket && !message.unreadable && message.authorKind === "GUEST" && <button type="button" className="button secondary mt-2" onClick={() => setTicketFrom(message.id)} aria-label={`Create a ticket from ${message.authorName}'s message at ${time(message.createdAt)}`}><Ticket size={15} aria-hidden="true"/>Create ticket</button>}
             </div>
-            {/* On a phone there is no hover, so the button has its own line, where the ticket's link will be. */}
-            {you.canCreateTickets && !ticket && !message.unreadable && <p className={`tap-links sm:hidden ${own ? "text-right" : ""}`}>
-              <button type="button" className="text-link text-xs" onClick={() => setTicketFrom(message.id)} aria-label={`Create a ticket from ${own ? "your" : `${message.authorName}'s`} message at ${time(message.createdAt)}`}><Ticket size={13} aria-hidden="true"/>Create ticket</button>
-            </p>}
-            {ticket && <p className={`tap-links mt-1 text-xs ${own ? "text-right" : ""}`}>
-              {ticketHref
-                ? <a className="text-link" href={ticketHref} onClick={(event) => { event.preventDefault(); navigate(ticketHref); }}><Ticket size={12}/>{ticketNumber(ticket.number)} · {STATUS_LABELS[ticket.status]}</a>
-                : <span className="text-slate-500"><Ticket size={12} className="inline"/> {ticketNumber(ticket.number)} · {STATUS_LABELS[ticket.status]}</span>}
-            </p>}
+            {you.canCreateTickets && !ticket && !message.unreadable && message.authorKind !== "GUEST" && <button type="button" className="message-action" title="Create ticket" onClick={() => setTicketFrom(message.id)} aria-label={`Create a ticket from ${own ? "your" : `${message.authorName}'s`} message at ${time(message.createdAt)}`}><Ticket size={16} aria-hidden="true"/></button>}
           </li>
         </Fragment>;
       })}
       {!messages.length && <li className="py-10 text-center text-sm text-slate-500">No messages yet. Say what's needed and who should act.</li>}
       <li ref={bottom} aria-hidden="true"/>
     </ol>
-    <form className="border-t border-slate-800 p-3" onSubmit={send} aria-label="Send a message">
+    <form className="composer" onSubmit={send} aria-label="Send a message">
       {error && <p role="alert" className="mb-2 text-sm text-red-300">{error}</p>}
       <div className="flex items-end gap-2">
         <label className="sr-only" htmlFor={`draft-${conversationId}`}>Message</label>
@@ -389,7 +379,7 @@ function ConversationView({ conversationId, mode, onActivity }: { conversationId
         />
         <button type="submit" className="button primary" disabled={sending || !draft.trim()}><Send size={15}/>Send</button>
       </div>
-      <p className="mt-1 text-[11px] text-slate-600 max-sm:hidden">Enter sends · Shift+Enter for a new line · messages can't be edited or deleted once sent</p>
+      <p className="sr-only">Enter sends · Shift+Enter for a new line · messages can't be edited or deleted once sent</p>
     </form>
     {ticketFrom && <TicketFromMessage
       facility={{ id: conversation.facilityId, name: conversation.facilityName }}

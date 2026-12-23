@@ -332,7 +332,7 @@ try {
 
     await page.locator("[data-guide='camera-orbit']").click();
     await page.locator("[data-guide='floor-change']").click();
-    assert.equal(await page.getByRole("button", { name: "F2" }).getAttribute("aria-pressed"), "true");
+    assert.equal(await page.getByRole("button", { name: "F2", exact: true }).getAttribute("aria-pressed"), "true");
     const floorTwoRack = page.getByText("Rack F2-A", { exact: true });
     await floorTwoRack.click();
     assert.equal(await floorTwoRack.getAttribute("aria-pressed"), "true");

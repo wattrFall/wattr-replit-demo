@@ -209,7 +209,10 @@ export function ThemeControl() {
 }
 
 export function Brand() {
-  return <button onClick={() => navigate("/")} className="flex items-center gap-2.5 text-left"><span className="grid h-8 w-8 place-items-center rounded-md bg-cyan-400 text-slate-950"><Activity size={18}/></span><span><b className="block text-sm tracking-[.18em]">WATTR</b><small className="block text-[9px] tracking-[.2em] text-slate-500">OPERATOR COCKPIT</small></span></button>;
+  return <button type="button" className="sidebar-brand" onClick={() => navigate("/")}>
+    <span className="sidebar-logo" aria-hidden="true"><Activity size={16}/></span>
+    <span>Wattr</span>
+  </button>;
 }
 /** Acronyms and identifiers a badge keeps in capitals. */
 const BADGE_KEEP = /^(HUD|IT|OT|PUE|KPI|IFC|CSV|AI|ID|UTC|GPU|API|CDU|SFO)$/;
@@ -239,8 +242,10 @@ export function Metric({ label, value, unit, sub, warn, help, onClick }: { label
 export function MetricStrip({ children, label }: { children: ReactNode; label?: string }) {
   return <section className="panel metric-strip" aria-label={label}><div className="metric-grid">{children}</div></section>;
 }
-/** A page's title. A compact one keeps only the title and its action on a phone, so the work starts near the top. */
+/** A person's name without the role some accounts carry in brackets, for lists and threads. */
+export const shortName = (name: string) => name.replace(/\s*\(.*\)$/, "");
+
+/** A page's title. A compact one shows only the title and its action; the description stays for screen readers. */
 export function PageHead({ eyebrow, title, detail, action, compact = false }: { eyebrow: string; title: string; detail: string; action?: ReactNode; compact?: boolean }) {
-  const extra = compact ? "max-sm:hidden" : "";
-  return <div className={`flex flex-wrap items-end justify-between gap-4 ${compact ? "mb-4 max-sm:items-center sm:mb-6" : "mb-6"}`}><div className="min-w-0"><div className={`eyebrow mb-1 ${extra}`}>{eyebrow}</div><h1 className="page-title">{title}</h1><p className={`page-detail ${extra}`}>{detail}</p></div>{action}</div>;
+  return <div className={`flex flex-wrap items-center justify-between gap-4 ${compact ? "mb-4 min-h-11" : "mb-6"}`}><div className="min-w-0">{!compact && <div className="eyebrow mb-1">{eyebrow}</div>}<h1 className="page-title">{title}</h1><p className={compact ? "sr-only" : "page-detail"}>{detail}</p></div>{action}</div>;
 }
