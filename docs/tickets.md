@@ -16,7 +16,7 @@ So this covers those three ticket types and nothing broader. The most useful par
 
 Open **Tickets** in a facility's sidebar.
 
-- **Queue:** filter by Open, Mine, Due soon (overdue or due within 4 hours) and Done, and by type. Each row shows the owner, whether the request came from a guest, whether customer permission is still needed, and the time left. On a wide screen the queue and the open ticket sit side by side; on a phone, the ticket opens below the queue and scrolls into view.
+- **Queue:** filter by Open, Mine, Due soon (overdue or due within 4 hours) and Done, and by type. Each row shows the owner, whether the request came from a guest, whether customer permission is still needed, and the time left. On a wide screen the queue and the open ticket sit side by side; on a phone, the ticket fills the screen and **All tickets** goes back to the same place in the queue.
 - **Ticket:** requester, owner, due time, customer permission, linked asset and incident, the description, and a history that can't be edited. Operators and engineers can change the status, assign it (or "Take it"), add notes, and record permission.
 - **Statuses:** New → In progress ⇄ Waiting on customer → Resolved → Closed, or Cancelled. A resolved ticket can be reopened. Resolving or cancelling needs a note saying why.
 - **Due times** are set when the ticket is created:

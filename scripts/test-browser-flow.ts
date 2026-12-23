@@ -332,7 +332,7 @@ try {
 
     await page.locator("[data-guide='camera-orbit']").click();
     await page.locator("[data-guide='floor-change']").click();
-    assert.equal(await page.getByRole("button", { name: "F2" }).getAttribute("aria-pressed"), "true");
+    assert.equal(await page.getByRole("button", { name: "F2", exact: true }).getAttribute("aria-pressed"), "true");
     const floorTwoRack = page.getByText("Rack F2-A", { exact: true });
     await floorTwoRack.click();
     assert.equal(await floorTwoRack.getAttribute("aria-pressed"), "true");
@@ -409,6 +409,27 @@ try {
     });
 
     await page.setViewportSize({ width: 375, height: 812 });
+    // On a phone the queue and an open ticket take turns filling the screen.
+    await assertPageQuality(page, "/facilities/sfo-01/tickets", "New ticket");
+    await page.getByRole("list", { name: "Tickets", exact: true }).getByRole("button").last().click();
+    await page.getByRole("button", { name: "All tickets" }).waitFor();
+    await page.getByRole("list", { name: "Ticket history" }).waitFor();
+    assert.equal(await page.getByRole("list", { name: "Tickets", exact: true }).count(), 0, "the queue still shows above an open ticket on a phone");
+    assert.equal(await page.evaluate(() => window.scrollY), 0, "an opened ticket does not start at its top");
+    const shortControls = await page.locator("#main-content .button").evaluateAll((elements) =>
+      elements.filter((element) => element.getBoundingClientRect().height < 44).map((element) => element.textContent));
+    assert.deepEqual(shortControls, [], "ticket controls are too small to tap");
+    await page.getByRole("button", { name: "Resolve", exact: true }).click();
+    await page.getByText("Say what fixed it", { exact: false }).waitFor();
+    assert.equal(await page.evaluate(() => document.activeElement?.tagName), "TEXTAREA", "resolving without a note did not move to the note");
+    await page.getByRole("button", { name: "All tickets" }).click();
+    await page.getByRole("list", { name: "Tickets", exact: true }).waitFor();
+    // Messages lists conversations first and opens one at a time.
+    await assertPageQuality(page, "/facilities/sfo-01/messages", "Conversations");
+    await page.getByRole("button", { name: /SFO-01 team/ }).click();
+    await page.getByRole("button", { name: "All conversations" }).click();
+    await page.getByRole("button", { name: "New message" }).waitFor();
+
     await assertPageQuality(page, "/facilities/sfo-01/recommendations/rec-17", "Run Safety Shield");
     await page.keyboard.press("Tab");
     assert(await page.evaluate(() => document.activeElement !== document.body), "keyboard focus did not enter the page");

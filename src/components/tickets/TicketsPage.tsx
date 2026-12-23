@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type MouseEvent, type ReactNode } from "react";
+import { StatusMark } from "./StatusMark";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type MouseEvent, type ReactNode } from "react";
 import { ArrowRight, CheckCircle2, Clock3, Lock, MessagesSquare, Plus, ShieldCheck, Ticket, UserRound } from "lucide-react";
 import { api, ApiError, describeError, navigate, post } from "@/components/cockpit/api";
 import { Shell } from "@/components/cockpit/Shell";
 import type { Facility, SessionData } from "@/components/cockpit/types";
-import { PageHead, Segmented, Status, mono } from "@/components/cockpit/ui";
+import { BackButton, PageHead, Segmented, Status, shortName, useNarrow } from "@/components/cockpit/ui";
 import {
   dueText,
   isOpen,
@@ -68,9 +69,6 @@ function Link({ href, children, className = "text-link" }: { href: string; child
   return <a href={href} className={className} onClick={(event) => follow(event, href)}>{children}</a>;
 }
 
-/** The queue and the open ticket stack on narrow screens. */
-const onPhone = () => matchMedia("(max-width: 1023px)").matches;
-
 const dueTone = (state: DueState): "good" | "warn" | "bad" => state === "OVERDUE" || state === "MISSED" ? "bad" : state === "DUE_SOON" ? "warn" : "good";
 
 export function DueBadge({ ticket }: { ticket: Pick<TicketSummary, "dueAt" | "dueState" | "status"> }) {
@@ -87,7 +85,64 @@ export function typeLabel(ticket: { type: TicketType; severity: TicketSeverity |
 const statusTone = (status: TicketStatus): "good" | "warn" | "bad" =>
   status === "WAITING_ON_CUSTOMER" || status === "NEW" ? "warn" : status === "CANCELLED" ? "bad" : "good";
 
-/** Tickets for one facility: the queue on the left, the open ticket or a new one on the right. */
+const RUNWAY_HOURS = 24;
+
+/** Time left, as words: "3h 57m", or "45m late". */
+function DueClock({ ticket }: { ticket: TicketSummary }) {
+  const words = ticket.dueState === "NONE" ? "" : ticket.dueState === "MET" ? "On time" : ticket.dueState === "MISSED" ? "Late"
+    : dueText(ticket.dueAt, new Date()).replace(/^Due in /, "").replace(/^Overdue by (.*)$/, "$1 late");
+  return <span className={`due-clock ${ticket.dueState.toLowerCase()}`}><span className="sr-only">{isOpen(ticket.status) ? "Due: " : ""}</span>{words}</span>;
+}
+
+/** How far off a ticket's due time is, drawn on the same 24 hours for every ticket, so the shortest line is the next to act on. */
+function Runway({ ticket }: { ticket: TicketSummary }) {
+  if (!isOpen(ticket.status)) return <span className="runway"/>;
+  const hours = (Date.parse(ticket.dueAt) - Date.now()) / 3_600_000;
+  const share = Math.max(0, Math.min(1, hours / RUNWAY_HOURS));
+  return <span className={`runway ${ticket.dueState.toLowerCase()} ${hours > RUNWAY_HOURS ? "beyond" : ""}`} aria-hidden="true"><i style={{ width: `${share * 100}%` }}/></span>;
+}
+
+/** The path every ticket takes, with where this one is. */
+function StepTrack({ ticket }: { ticket: TicketDetail }) {
+  if (ticket.status === "CANCELLED") return null;
+  const blocked = ticket.needsCustomerPermission && !ticket.permission;
+  const settled = ticket.status === "RESOLVED" || ticket.status === "CLOSED";
+  const steps = [
+    { label: "Raised", done: true },
+    ...(ticket.needsCustomerPermission ? [{ label: "Permission", done: !blocked }] : []),
+    { label: ticket.status === "WAITING_ON_CUSTOMER" && !blocked ? "Waiting" : "Work", done: settled },
+    { label: "Resolved", done: settled },
+    { label: "Closed", done: ticket.status === "CLOSED" },
+  ];
+  // A new ticket nobody has started has no step under way until its permission is in.
+  const current = steps.findIndex((step) => !step.done);
+  return <ol className="step-track" aria-label="Progress">
+    {steps.map((step, index) => <li key={step.label} className={step.done ? "done" : index === current ? (blocked || ticket.status === "WAITING_ON_CUSTOMER" ? "current held" : "current") : ""} aria-current={index === current ? "step" : undefined}>{step.label}</li>)}
+  </ol>;
+}
+
+/** What a status button does, in the words of the person pressing it. */
+function actionLabel(from: TicketStatus, to: TicketStatus) {
+  if (to === "IN_PROGRESS") return from === "RESOLVED" ? "Reopen" : from === "WAITING_ON_CUSTOMER" ? "Resume work" : "Start work";
+  if (to === "WAITING_ON_CUSTOMER") return "Wait on customer";
+  if (to === "RESOLVED") return "Resolve";
+  if (to === "CLOSED") return "Close ticket";
+  if (to === "CANCELLED") return "Cancel ticket";
+  return STATUS_LABELS[to];
+}
+
+/** The usual next step from each status, shown first and highlighted. */
+const NEXT_STEP: Partial<Record<TicketStatus, TicketStatus>> = {
+  NEW: "IN_PROGRESS",
+  WAITING_ON_CUSTOMER: "IN_PROGRESS",
+  IN_PROGRESS: "RESOLVED",
+  RESOLVED: "CLOSED",
+};
+
+/**
+ * Tickets for one facility: the queue on the left, the open ticket or a new one
+ * on the right. On a phone, one or the other fills the screen.
+ */
 export function TicketsPage({ data, facility }: { data: SessionData; facility: Facility }) {
   const [options, setOptions] = useState<TicketOptions | null>(null);
   const [error, setError] = useState("");
@@ -96,7 +151,10 @@ export function TicketsPage({ data, facility }: { data: SessionData; facility: F
   const selected = useSearchParam("t");
   const creating = useSearchParam("new");
   const incident = useSearchParam("incident");
+  const narrow = useNarrow();
   const detailRef = useRef<HTMLDivElement>(null);
+  const queueScroll = useRef(0);
+  const lastOpened = useRef<string | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -111,12 +169,26 @@ export function TicketsPage({ data, facility }: { data: SessionData; facility: F
     const timer = setInterval(() => { if (document.visibilityState === "visible") void load(); }, LIST_POLL_MS);
     return () => clearInterval(timer);
   }, [load]);
-  // On a phone the form opens below the queue, so bring it into view. An
-  // opened ticket does the same once it has loaded.
-  const loaded = Boolean(options);
-  useEffect(() => {
-    if (loaded && creating && onPhone()) detailRef.current?.scrollIntoView({ block: "start" });
-  }, [creating, loaded]);
+  // On a phone an opened ticket or form starts at its top, and going back finds
+  // the queue where it was left, with focus on the ticket that was open.
+  const showing = creating && options?.canWrite ? "new" : creating ? null : selected;
+  const queueHidden = narrow && Boolean(showing);
+  const wasHidden = useRef(false);
+  useLayoutEffect(() => {
+    if (queueHidden) {
+      scrollTo(0, 0);
+      detailRef.current?.focus({ preventScroll: true });
+    } else if (wasHidden.current && narrow) {
+      scrollTo(0, queueScroll.current);
+      if (lastOpened.current) document.getElementById(`ticket-row-${lastOpened.current}`)?.focus({ preventScroll: true });
+    }
+    wasHidden.current = queueHidden;
+    lastOpened.current = selected;
+  }, [queueHidden, narrow, selected, showing]);
+  const open = (changes: Record<string, string | null>) => {
+    if (!queueHidden) queueScroll.current = scrollY;
+    setParams(changes);
+  };
 
   const counts = useMemo(() => {
     const tickets = options?.tickets ?? [];
@@ -136,65 +208,71 @@ export function TicketsPage({ data, facility }: { data: SessionData; facility: F
   }), [options, view, type]);
 
   return <Shell data={data} facility={facility}>
-    <PageHead
+    {queueHidden && <h1 className="sr-only">Tickets</h1>}
+    {!queueHidden && <PageHead
+      compact
       eyebrow="Operations workflow"
       title="Tickets"
       detail="Trouble, remote hands and interconnection work, each with a due time and its own discussion thread. Raise one here or straight from a message."
-      action={options?.canWrite ? <button type="button" className="button primary" onClick={() => setParams({ new: "1", t: null })}><Plus size={15}/>New ticket</button> : undefined}
-    />
+      action={options?.canWrite ? <button type="button" className="button primary" onClick={() => open({ new: "1", t: null })}><Plus size={15}/>New ticket</button> : undefined}
+    />}
     {error && <section className="panel mb-4 p-4 text-sm text-red-300" role="alert">{error}</section>}
-    <div className="grid gap-4 lg:grid-cols-[minmax(0,400px)_minmax(0,1fr)]">
-      <section className="panel overflow-hidden" aria-labelledby="ticket-queue-title">
-        <div className="space-y-3 border-b border-slate-800 p-4">
-          <h2 id="ticket-queue-title" className="sr-only">Ticket queue</h2>
+    <div className={showing ? "ticket-split" : ""}>
+      {!queueHidden && <section className="ticket-queue" aria-labelledby="ticket-queue-title">
+        <h2 id="ticket-queue-title" className="sr-only">Ticket queue</h2>
+        <div className="queue-filters">
           <Segmented<View>
             label="Which tickets"
             value={view}
             onChange={setView}
-            className="w-full"
+            className="tabs"
             options={[
-              { value: "open", label: `Open ${counts.open}` },
-              { value: "mine", label: `Mine ${counts.mine}` },
-              { value: "due", label: `Due soon ${counts.due}`, ariaLabel: `Overdue or due within four hours: ${counts.due}` },
+              { value: "open", label: <>Open <small>{counts.open}</small></> },
+              { value: "mine", label: <>Mine <small>{counts.mine}</small></> },
+              { value: "due", label: <>Due soon <small>{counts.due}</small></>, ariaLabel: `Overdue or due within four hours: ${counts.due}` },
               { value: "closed", label: "Done" },
             ]}
           />
-          <label className="field mt-0 field-inline text-xs">Type
-            <select className="select" value={type} onChange={(event) => setType(event.target.value as TicketType | "ALL")}>
-              <option value="ALL">All types</option>
-              {(Object.keys(TYPE_LABELS) as TicketType[]).map((value) => <option key={value} value={value}>{TYPE_LABELS[value]}</option>)}
-            </select>
-          </label>
+          <select aria-label="Type" className="select quiet" value={type} onChange={(event) => setType(event.target.value as TicketType | "ALL")}>
+            <option value="ALL">All types</option>
+            {(Object.keys(TYPE_LABELS) as TicketType[]).map((value) => <option key={value} value={value}>{TYPE_LABELS[value]}</option>)}
+          </select>
         </div>
-        {!options && !error && <p className="p-4 text-sm text-slate-500">Loading tickets…</p>}
-        {options && <ol aria-label="Tickets">
-          {shown.map((ticket) => <li key={ticket.id}>
-            <button
-              type="button"
-              aria-current={ticket.id === selected ? "true" : undefined}
-              onClick={() => setParams({ t: ticket.id, new: null })}
-              className={`block w-full border-b border-slate-800/70 px-4 py-3 text-left ${ticket.id === selected ? "bg-cyan-400/5" : "hover:bg-slate-800/30"}`}
-            >
-              <span className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
-                <b className={`text-slate-300 ${mono}`}>{ticket.label}</b>
-                <span>{typeLabel(ticket)}</span>
-                <span>· {STATUS_LABELS[ticket.status]}</span>
-              </span>
-              <span className="mt-1 block text-sm text-slate-100">{ticket.title}</span>
-              <span className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-slate-500">
-                <span>{ticket.owner?.name ?? <span className="text-amber-300">No owner</span>}</span>
-                {ticket.requester.kind === "GUEST" && <span className="text-amber-300">from guest</span>}
-                {ticket.needsCustomerPermission && !ticket.permission && isOpen(ticket.status) && <span className="text-amber-300">needs permission</span>}
-                <DueBadge ticket={ticket}/>
-              </span>
-            </button>
-          </li>)}
-          {!shown.length && <li className="p-4 text-sm text-slate-500">{view === "mine" ? "You own no open tickets." : view === "due" ? "Nothing is overdue or due within four hours." : "No tickets here."}</li>}
+        {!showing && <div className="runway-axis" aria-hidden="true"><span>Now</span><span>6h</span><span>12h</span><span>18h</span><span>24h</span></div>}
+        {!options && !error && <p className="py-6 text-sm text-slate-500">Loading tickets…</p>}
+        {options && <ol aria-label="Tickets" className="queue-list">
+          {shown.map((ticket) => {
+            const held = ticket.needsCustomerPermission && !ticket.permission && isOpen(ticket.status);
+            return <li key={ticket.id}>
+              <button
+                id={`ticket-row-${ticket.id}`}
+                type="button"
+                aria-current={ticket.id === selected ? "true" : undefined}
+                onClick={() => open({ t: ticket.id, new: null })}
+                className="ticket-row"
+              >
+                <StatusMark status={ticket.status}/>
+                <span className="ticket-row-main">
+                  <span className="ticket-row-title">{ticket.title}</span>
+                  <span className="ticket-row-meta">
+                    <span className={ticket.severity === 1 ? "sev-1" : ""}>{ticket.type === "TROUBLE" ? `Sev ${ticket.severity}` : TYPE_LABELS[ticket.type]}</span>
+                    {held && <span className="held">Needs customer permission</span>}
+                    {!held && ticket.requester.kind === "GUEST" && <span>From a customer guest</span>}
+                  </span>
+                </span>
+                <span className={`ticket-row-owner ${ticket.owner ? "" : "none"}`}>{ticket.owner ? shortName(ticket.owner.name) : "No owner"}</span>
+                <Runway ticket={ticket}/>
+                <DueClock ticket={ticket}/>
+              </button>
+            </li>;
+          })}
+          {!shown.length && <li className="py-10 text-center text-sm text-slate-500">{view === "mine" ? "You own no open tickets." : view === "due" ? "Nothing is overdue or due within four hours." : "No tickets here."}</li>}
         </ol>}
-      </section>
-      <div ref={detailRef} className="min-w-0 scroll-mt-4">
+      </section>}
+      {showing && <div ref={detailRef} tabIndex={-1} className="ticket-pane">
+        {queueHidden && <BackButton onClick={() => setParams({ t: null, new: null, incident: null })}>All tickets</BackButton>}
         {creating && options?.canWrite
-          ? <section className="panel p-5" aria-labelledby="new-ticket-title">
+          ? <section aria-labelledby="new-ticket-title">
             <h2 id="new-ticket-title" className="text-lg font-semibold">New ticket</h2>
             <TicketForm
               facility={facility}
@@ -205,12 +283,9 @@ export function TicketsPage({ data, facility }: { data: SessionData; facility: F
             />
           </section>
           : selected
-            ? <TicketDetailView key={selected} ticketId={selected} options={options} onChanged={load} bringIntoView/>
-            : <section className="panel grid place-items-center gap-2 p-10 text-center text-sm text-slate-500">
-              <Ticket aria-hidden="true"/>
-              <p>Choose a ticket, or turn a message into one from Messages.</p>
-            </section>}
-      </div>
+            ? <TicketDetailView key={selected} ticketId={selected} options={options} onChanged={load}/>
+            : null}
+      </div>}
     </div>
   </Shell>;
 }
@@ -291,17 +366,17 @@ export function TicketForm({ facility, options, draft, initialIncidentId, onCrea
       <p className="text-xs text-slate-500">Suggested as {typeLabel({ type: draft.type, severity: draft.severity })} because it {draft.typeReason}. Check before creating.</p>
     </div>}
     <div className="mt-4 flex flex-wrap items-end gap-4">
-      <div>
-        <span className="label">Type</span>
-        <Segmented<TicketType> label="Ticket type" value={type} onChange={setType} className="mt-1" options={[
+      <div className="w-full sm:w-auto">
+        <span className="label block">Type</span>
+        <Segmented<TicketType> label="Ticket type" value={type} onChange={setType} className="segmented-fill mt-1" options={[
           { value: "TROUBLE", label: "Trouble" },
           { value: "REMOTE_HANDS", label: "Remote hands" },
           { value: "INTERCONNECTION", label: "Interconnection" },
         ]}/>
       </div>
-      {type === "TROUBLE" && <div>
-        <span className="label">Severity</span>
-        <Segmented<TicketSeverity> label="Severity" value={severity} onChange={setSeverity} className="mt-1" options={[
+      {type === "TROUBLE" && <div className="w-full sm:w-auto">
+        <span className="label block">Severity</span>
+        <Segmented<TicketSeverity> label="Severity" value={severity} onChange={setSeverity} className="segmented-fill mt-1" options={[
           { value: 1, label: "Sev 1", ariaLabel: "Severity 1, most urgent" },
           { value: 2, label: "Sev 2" },
           { value: 3, label: "Sev 3" },
@@ -380,18 +455,11 @@ function Description({ text }: { text: string }) {
 }
 
 /** One ticket: what it is, where it came from, what happened, and what can happen next. */
-export function TicketDetailView({ ticketId, options, onChanged, mode = "staff", bringIntoView = false }: {
-  ticketId: string; options: TicketOptions | null; onChanged: () => void; mode?: "staff" | "guest"; bringIntoView?: boolean;
+export function TicketDetailView({ ticketId, options, onChanged, mode = "staff" }: {
+  ticketId: string; options: TicketOptions | null; onChanged: () => void; mode?: "staff" | "guest";
 }) {
   const [ticket, setTicket] = useState<TicketDetail | null>(null);
   const [error, setError] = useState("");
-  const sectionRef = useRef<HTMLElement>(null);
-  const shown = useRef(false);
-  useEffect(() => {
-    if (!ticket || shown.current) return;
-    shown.current = true;
-    if (bringIntoView && onPhone()) sectionRef.current?.scrollIntoView({ block: "start" });
-  }, [ticket, bringIntoView]);
   const load = useCallback(async () => {
     try {
       setTicket(await api<TicketDetail>(`/api/tickets/${ticketId}`));
@@ -408,57 +476,79 @@ export function TicketDetailView({ ticketId, options, onChanged, mode = "staff",
   const changed = (next: TicketDetail) => { setTicket(next); onChanged(); };
   const thread = ticket.threadId ? (mode === "guest" ? `/guest?c=${ticket.threadId}` : `/facilities/${ticket.facilityId}/messages?c=${ticket.threadId}`) : null;
   const at = (path: string) => `/facilities/${ticket.facilityId}/${path}`;
-  return <section ref={sectionRef} className="panel scroll-mt-4 overflow-hidden" aria-labelledby="ticket-title">
-    <header className="border-b border-slate-800 p-5">
-      <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
-        <b className={`text-slate-300 ${mono}`}>{ticket.label}</b>
-        <span>{typeLabel(ticket)}</span>
-        <Status tone={statusTone(ticket.status)}>{STATUS_LABELS[ticket.status]}</Status>
-        <DueBadge ticket={ticket}/>
-        {ticket.provenance === "SIMULATED" && <span>· simulated demo record</span>}
-      </div>
-      <h2 id="ticket-title" className="mt-2 text-xl font-semibold">{ticket.title}</h2>
-      <dl className="mt-3 grid gap-x-6 gap-y-2 text-sm sm:grid-cols-2">
-        <div><dt className="label">Requested by</dt><dd className="text-slate-300">{ticket.requester.label}{ticket.requester.kind === "GUEST" && <span className="ml-1 text-xs text-amber-300">guest</span>}</dd></div>
-        <div><dt className="label">Owner</dt><dd className="text-slate-300">{ticket.owner?.name ?? <span className="text-amber-300">No owner</span>}</dd></div>
-        <div><dt className="label">Due</dt><dd className="text-slate-300">{clock(ticket.dueAt)}</dd></div>
-        <div><dt className="label">Customer permission</dt><dd className="text-slate-300">{!ticket.needsCustomerPermission
-          ? "Not needed"
-          : ticket.permission ? `Given · ${ticket.permission.recordedBy}, ${clock(ticket.permission.recordedAt)}` : <span className="text-amber-300">Not yet given</span>}</dd></div>
-        {mode === "staff" && (ticket.assetId || ticket.incidentId) && <div className="sm:col-span-2"><dt className="label">Linked</dt><dd className="flex flex-wrap gap-3">
-          {ticket.assetId && <Link href={at(`topology?focus=${ticket.assetId}`)}>{ticket.assetName ?? ticket.assetId} <ArrowRight size={13}/></Link>}
-          {ticket.incidentId && <Link href={at(`incidents/${ticket.incidentId}`)}>Incident {ticket.incidentId} <ArrowRight size={13}/></Link>}
-        </dd></div>}
-      </dl>
-      <div className="mt-3 flex flex-wrap gap-3 text-sm">
-        {thread && <Link href={thread}><MessagesSquare size={14}/>Discussion thread</Link>}
-        {ticket.source && <Link href={`/facilities/${ticket.facilityId}/messages?c=${ticket.source.conversationId}&m=${ticket.source.messageId}`}>From a message in {ticket.source.label} <ArrowRight size={13}/></Link>}
-      </div>
+  const quietFacts = [
+    ["Requested by", <>{ticket.requester.label}{ticket.requester.kind === "GUEST" && <span className="text-slate-500"> (guest)</span>}</>],
+    ["Due", <>{clock(ticket.dueAt)}</>],
+    ...(ticket.needsCustomerPermission ? [["Permission", ticket.permission ? <>{ticket.permission.recordedBy}, {clock(ticket.permission.recordedAt)}</> : <span className="text-amber-300">Not yet given</span>] as const] : []),
+    ...(mode === "staff" && ticket.assetId ? [["Asset", <Link href={at(`topology?focus=${ticket.assetId}`)}>{ticket.assetName ?? ticket.assetId}</Link>] as const] : []),
+    ...(mode === "staff" && ticket.incidentId ? [["Incident", <Link href={at(`incidents/${ticket.incidentId}`)}>{ticket.incidentId}</Link>] as const] : []),
+    ...(ticket.source ? [["Came from", <Link href={`/facilities/${ticket.facilityId}/messages?c=${ticket.source.conversationId}&m=${ticket.source.messageId}`}>{ticket.source.label}</Link>] as const] : []),
+  ] as Array<readonly [string, ReactNode]>;
+  return <section className="ticket-detail" aria-labelledby="ticket-title">
+    <header>
+      <p className="ticket-kicker"><StatusMark status={ticket.status}/><span>{ticket.label}</span><span className={ticket.severity === 1 ? "sev-1" : ""}>{typeLabel(ticket).replace(" · ", " ")}</span><DueClock ticket={ticket}/></p>
+      <h2 id="ticket-title">{ticket.title}</h2>
+      <StepTrack ticket={ticket}/>
     </header>
-    <div className="space-y-5 p-5">
-      <div>
-        <span className="eyebrow">Description</span>
-        <div className="mt-2">{ticket.descriptionUnreadable
+    {ticket.you.canRecordPermission && <PermissionForm ticket={ticket} onDone={changed}/>}
+    <div className="ticket-body">
+      <div className="ticket-main">
+        {ticket.descriptionUnreadable
           ? <i className="text-sm text-slate-500">This description can't be decrypted with the current key.</i>
-          : ticket.description ? <Description text={ticket.description}/> : <p className="text-sm text-slate-500">No description.</p>}</div>
+          : ticket.description ? <Description text={ticket.description}/> : <p className="text-sm text-slate-500">No description.</p>}
+        {ticket.you.canWrite && <TicketActions ticket={ticket} onDone={changed}/>}
+        {mode === "staff" && !ticket.you.canWrite && <p className="text-xs text-slate-500">Updating tickets needs an operator or engineer seat.</p>}
       </div>
-      {ticket.you.canRecordPermission && <PermissionForm ticket={ticket} onDone={changed}/>}
-      {ticket.you.canWrite && <TicketActions ticket={ticket} options={options} onDone={changed}/>}
-      {mode === "staff" && !ticket.you.canWrite && <p className="text-xs text-slate-500">Updating tickets needs an operator or engineer seat.</p>}
-      <div>
-        <span className="eyebrow">History</span>
-        <ol className="mt-2 space-y-3 border-l border-slate-800 pl-4" aria-label="Ticket history">
-          {ticket.events.map((event) => <li key={event.id} className="text-sm">
-            <p className="text-slate-300">{eventText(event)}</p>
-            {event.note && <p className="mt-0.5 whitespace-pre-wrap break-words text-slate-400">{event.note}</p>}
-            {event.noteUnreadable && <p className="mt-0.5 text-xs italic text-slate-500">This note can't be decrypted with the current key.</p>}
-            <p className="text-xs text-slate-500">{event.actorName}{event.actorKind === "GUEST" && " (guest)"} · {clock(event.createdAt)}</p>
-          </li>)}
-        </ol>
-        <p className="mt-3 text-xs text-slate-600">History can't be edited or deleted.</p>
-      </div>
+      <aside className="ticket-facts" aria-label="Ticket details">
+        <dl>
+          <div><dt>Owner</dt><dd>{ticket.you.canWrite && ticket.status !== "CLOSED" && ticket.status !== "CANCELLED"
+            ? <OwnerField ticket={ticket} options={options} onDone={changed}/>
+            : ticket.owner?.name ?? "No owner"}</dd></div>
+          {quietFacts.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
+        </dl>
+        {thread && <Link href={thread} className="button secondary"><MessagesSquare size={15} aria-hidden="true"/>Open discussion</Link>}
+      </aside>
     </div>
+    <details className="ticket-history" open>
+      <summary>History<small>{ticket.events.length}</small></summary>
+      <ol aria-label="Ticket history">
+        {ticket.events.map((event) => <li key={event.id}>
+          <p>{eventText(event)}</p>
+          {event.note && <p className="whitespace-pre-wrap break-words text-slate-400">{event.note}</p>}
+          {event.noteUnreadable && <p className="text-xs italic text-slate-500">This note can't be decrypted with the current key.</p>}
+          <p className="text-xs text-slate-500">{event.actorName}{event.actorKind === "GUEST" && " (guest)"}, {clock(event.createdAt)}</p>
+        </li>)}
+      </ol>
+      <p className="text-xs text-slate-500">History can't be edited or deleted.{ticket.provenance === "SIMULATED" && " This is a simulated demo record."}</p>
+    </details>
   </section>;
+}
+
+/** Who has the ticket. Choosing someone assigns it; one press takes it yourself. */
+function OwnerField({ ticket, options, onDone }: { ticket: TicketDetail; options: TicketOptions | null; onDone: (next: TicketDetail) => void }) {
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const people = options?.people ?? [];
+  const assign = async (ownerUserId: string | null) => {
+    setBusy(true);
+    setError("");
+    try {
+      onDone(await post<TicketDetail>(`/api/tickets/${ticket.id}/assign`, { ownerUserId, note: "" }));
+    } catch (cause) {
+      setError(describeError(cause));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return <>
+    <select aria-label="Owner" className="select quiet" disabled={busy || !options} value={ticket.owner?.userId ?? ""} onChange={(event) => void assign(event.target.value || null)}>
+      <option value="">No owner</option>
+      {people.map((person) => <option key={person.id} value={person.id}>{person.id === options?.userId ? `${person.name} (you)` : person.name}</option>)}
+      {ticket.owner && !people.some((person) => person.id === ticket.owner!.userId) && <option value={ticket.owner.userId}>{ticket.owner.name}</option>}
+    </select>
+    {options && !ticket.owner && <button type="button" className="button secondary" disabled={busy} onClick={() => void assign(options.userId)}><UserRound size={15} aria-hidden="true"/>Take it</button>}
+    {error && <p role="alert" className="text-sm text-red-300">{error}</p>}
+  </>;
 }
 
 function PermissionForm({ ticket, onDone }: { ticket: TicketDetail; onDone: (next: TicketDetail) => void }) {
@@ -478,7 +568,7 @@ function PermissionForm({ ticket, onDone }: { ticket: TicketDetail; onDone: (nex
       setBusy(false);
     }
   };
-  return <form className="callout border-amber-400/50" onSubmit={submit} aria-label="Customer permission">
+  return <form className="permission-card" onSubmit={submit} aria-label="Customer permission">
     <p className="flex items-center gap-2 text-sm font-medium text-amber-200"><ShieldCheck size={15} aria-hidden="true"/>{guest ? "Your permission is needed before work starts" : "Waiting for the customer's permission"}</p>
     <p className="text-xs text-slate-400">{guest
       ? "Giving permission lets the site team open your rack or equipment for this ticket only. It's recorded with your name and the time."
@@ -491,18 +581,21 @@ function PermissionForm({ ticket, onDone }: { ticket: TicketDetail; onDone: (nex
   </form>;
 }
 
-function TicketActions({ ticket, options, onDone }: { ticket: TicketDetail; options: TicketOptions | null; onDone: (next: TicketDetail) => void }) {
+function TicketActions({ ticket, onDone }: { ticket: TicketDetail; onDone: (next: TicketDetail) => void }) {
   const [note, setNote] = useState("");
-  const [owner, setOwner] = useState(ticket.owner?.userId ?? "");
-  useEffect(() => { setOwner(ticket.owner?.userId ?? ""); }, [ticket.owner?.userId]);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  // The step that was pressed without the note it needs.
+  const [wantsNote, setWantsNote] = useState<TicketStatus | null>(null);
+  const noteRef = useRef<HTMLTextAreaElement>(null);
+  const noteId = useId();
   const act = async (path: string, body: Record<string, unknown>) => {
     setBusy(true);
     setError("");
     try {
       onDone(await post<TicketDetail>(`/api/tickets/${ticket.id}/${path}`, body));
       setNote("");
+      setWantsNote(null);
     } catch (cause) {
       setError(cause instanceof ApiError ? cause.message : describeError(cause));
     } finally {
@@ -511,39 +604,40 @@ function TicketActions({ ticket, options, onDone }: { ticket: TicketDetail; opti
   };
   const finished = ticket.status === "CLOSED" || ticket.status === "CANCELLED";
   const blocked = ticket.needsCustomerPermission && !ticket.permission;
-  const people = options?.people ?? [];
-  return <div className="subpanel">
-    <span className="eyebrow">Update</span>
-    {!finished && <label className="field mt-0">Note (recorded with whatever you do next; needed to resolve or cancel)
-      <textarea className="textarea mt-1 min-h-[3.5rem]" maxLength={2000} value={note} onChange={(event) => setNote(event.target.value)} placeholder="What you did, found or agreed"/>
-    </label>}
-    <div className="flex flex-wrap gap-2">
-      {ticket.nextStatuses.map((status) => {
+  const nextStep = NEXT_STEP[ticket.status];
+  const steps = [...ticket.nextStatuses].sort((a, b) => Number(b === nextStep) - Number(a === nextStep));
+  const move = (status: TicketStatus) => {
+    // Resolving and cancelling say why. Ask for it here rather than leaving a dead button.
+    if ((status === "RESOLVED" || status === "CANCELLED") && !note.trim()) {
+      setWantsNote(status);
+      noteRef.current?.focus();
+      return;
+    }
+    void act("status", { to: status, note });
+  };
+  const askForNote = wantsNote !== null && !note.trim();
+  return <div className="ticket-actions">
+    {!finished && <div>
+      <label className="sr-only" htmlFor={`${noteId}-note`}>Note</label>
+      <textarea ref={noteRef} id={`${noteId}-note`} className="textarea" rows={2} maxLength={2000} value={note} onChange={(event) => setNote(event.target.value)} placeholder="Add a note: what you did, found or agreed" aria-invalid={askForNote || undefined} aria-describedby={noteId}/>
+      <p id={noteId} role="status" className={askForNote ? "mt-1 text-xs text-amber-300" : "sr-only"}>{askForNote
+        ? wantsNote === "RESOLVED" ? "Say what fixed it, then press Resolve again." : "Say why it's being cancelled, then press Cancel ticket again."
+        : "Saved with whatever you do next. Needed to resolve or cancel."}</p>
+    </div>}
+    <div className="action-buttons">
+      {steps.map((status) => {
         const waiting = status === "IN_PROGRESS" && blocked;
-        const needsNote = (status === "RESOLVED" || status === "CANCELLED") && !note.trim();
         return <button
           key={status}
           type="button"
-          className={`button ${status === "RESOLVED" || status === "CLOSED" ? "primary" : "secondary"}`}
-          disabled={busy || waiting || needsNote}
-          title={waiting ? "Record the customer's permission first" : needsNote ? "Write a note saying why first" : undefined}
-          onClick={() => void act("status", { to: status, note })}
-        >{status === "IN_PROGRESS" && ticket.status === "RESOLVED" ? "Reopen" : status === "CLOSED" ? "Close" : STATUS_LABELS[status]}</button>;
+          className={`button ${status === nextStep && !waiting ? "primary" : status === "CANCELLED" ? "ghost" : "secondary"}`}
+          disabled={busy || waiting}
+          title={waiting ? "Record the customer's permission first" : undefined}
+          onClick={() => move(status)}
+        >{actionLabel(ticket.status, status)}</button>;
       })}
-      {!finished && <button type="button" className="button secondary" disabled={busy || !note.trim()} onClick={() => void act("notes", { note })}>Add note</button>}
+      {!finished && note.trim() && <button type="button" className="button secondary" disabled={busy} onClick={() => void act("notes", { note })}>Add note</button>}
     </div>
-    {blocked && ticket.nextStatuses.includes("IN_PROGRESS") && <p className="text-xs text-amber-300">Work can't start until the customer's permission is recorded.</p>}
-    {!finished && <div className="mt-2 flex flex-wrap items-end gap-2">
-      <label className="field mt-0 min-w-[200px] flex-1">Owner
-        <select className="select mt-1" value={owner} onChange={(event) => setOwner(event.target.value)}>
-          <option value="">No owner</option>
-          {people.map((person) => <option key={person.id} value={person.id}>{person.id === options?.userId ? `${person.name} (you)` : person.name}</option>)}
-          {ticket.owner && !people.some((person) => person.id === ticket.owner!.userId) && <option value={ticket.owner.userId}>{ticket.owner.name}</option>}
-        </select>
-      </label>
-      <button type="button" className="button secondary" disabled={busy || owner === (ticket.owner?.userId ?? "")} onClick={() => void act("assign", { ownerUserId: owner || null, note })}><UserRound size={15}/>Assign</button>
-      {options && ticket.owner?.userId !== options.userId && <button type="button" className="button secondary" disabled={busy} onClick={() => void act("assign", { ownerUserId: options.userId, note })}>Take it</button>}
-    </div>}
     {error && <p role="alert" className="text-sm text-red-300">{error}</p>}
   </div>;
 }
@@ -565,7 +659,7 @@ export function TicketBanner({ ticketId, mode, refreshKey }: { ticketId: string;
   return <div className="subpanel mt-3">
     <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
       <Ticket size={13} aria-hidden="true"/>
-      <b className={`text-slate-300 ${mono}`}>{ticket.label}</b>
+      <b className="text-slate-300">{ticket.label}</b>
       <span>{typeLabel(ticket)}</span>
       <Status tone={statusTone(ticket.status)}>{STATUS_LABELS[ticket.status]}</Status>
       <DueBadge ticket={ticket}/>

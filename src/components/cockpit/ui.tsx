@@ -1,11 +1,31 @@
 /** Shared cockpit building blocks: theme, headings, status, metrics and help. */
 import { createContext, useContext, useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { Activity, ArrowRight, ArrowUpRight, CircleHelp, Monitor, Moon, Sun } from "lucide-react";
+import { Activity, ArrowLeft, ArrowRight, ArrowUpRight, CircleHelp, Monitor, Moon, Sun } from "lucide-react";
 import { navigate, patch } from "./api";
 import { Floating, type Align } from "./Floating";
 import type { ThemePreference } from "./types";
 
 export const mono = "font-[family-name:var(--font-mono)]";
+
+const NARROW = "(max-width: 1023px)";
+
+/** Whether a list and the item opened from it are too narrow to sit side by side, so only one shows at a time. */
+export function useNarrow() {
+  const [narrow, setNarrow] = useState(() => matchMedia(NARROW).matches);
+  useEffect(() => {
+    const query = matchMedia(NARROW);
+    const onChange = () => setNarrow(query.matches);
+    onChange();
+    query.addEventListener("change", onChange);
+    return () => query.removeEventListener("change", onChange);
+  }, []);
+  return narrow;
+}
+
+/** Returns from an open item to its list, on screens that show one at a time. */
+export function BackButton({ children, onClick }: { children: ReactNode; onClick: () => void }) {
+  return <button type="button" className="back-button" onClick={onClick}><ArrowLeft size={16} aria-hidden="true"/>{children}</button>;
+}
 
 /** An enum or identifier ("COOLING_UNIT") as a label ("Cooling unit"). */
 export const sentenceCase = (value: string) => {
@@ -23,13 +43,13 @@ export function applyTheme(theme: ThemePreference) {
   root.style.colorScheme = theme === "system" ? "light dark" : theme;
 }
 
-/** The appearance remembered in this browser, or "system". */
+/** The appearance remembered in this browser. Dark is what a first visit sees. */
 export function storedTheme(): ThemePreference {
   try {
     const value = localStorage.getItem(THEME_STORAGE_KEY);
-    return value === "light" || value === "dark" ? value : "system";
+    return value === "light" || value === "system" ? value : "dark";
   } catch {
-    return "system";
+    return "dark";
   }
 }
 
@@ -189,7 +209,10 @@ export function ThemeControl() {
 }
 
 export function Brand() {
-  return <button onClick={() => navigate("/")} className="flex items-center gap-2.5 text-left"><span className="grid h-8 w-8 place-items-center rounded-md bg-cyan-400 text-slate-950"><Activity size={18}/></span><span><b className="block text-sm tracking-[.18em]">WATTR</b><small className="block text-[9px] tracking-[.2em] text-slate-500">OPERATOR COCKPIT</small></span></button>;
+  return <button type="button" className="sidebar-brand" onClick={() => navigate("/")}>
+    <span className="sidebar-logo" aria-hidden="true"><Activity size={16}/></span>
+    <span>Wattr</span>
+  </button>;
 }
 /** Acronyms and identifiers a badge keeps in capitals. */
 const BADGE_KEEP = /^(HUD|IT|OT|PUE|KPI|IFC|CSV|AI|ID|UTC|GPU|API|CDU|SFO)$/;
@@ -219,6 +242,10 @@ export function Metric({ label, value, unit, sub, warn, help, onClick }: { label
 export function MetricStrip({ children, label }: { children: ReactNode; label?: string }) {
   return <section className="panel metric-strip" aria-label={label}><div className="metric-grid">{children}</div></section>;
 }
-export function PageHead({ eyebrow, title, detail, action }: { eyebrow: string; title: string; detail: string; action?: ReactNode }) {
-  return <div className="mb-6 flex flex-wrap items-end justify-between gap-4"><div className="min-w-0"><div className="eyebrow mb-1">{eyebrow}</div><h1 className="page-title">{title}</h1><p className="page-detail">{detail}</p></div>{action}</div>;
+/** A person's name without the role some accounts carry in brackets, for lists and threads. */
+export const shortName = (name: string) => name.replace(/\s*\(.*\)$/, "");
+
+/** A page's title. A compact one shows only the title and its action; the description stays for screen readers. */
+export function PageHead({ eyebrow, title, detail, action, compact = false }: { eyebrow: string; title: string; detail: string; action?: ReactNode; compact?: boolean }) {
+  return <div className={`flex flex-wrap items-center justify-between gap-4 ${compact ? "mb-4 min-h-11" : "mb-6"}`}><div className="min-w-0">{!compact && <div className="eyebrow mb-1">{eyebrow}</div>}<h1 className="page-title">{title}</h1><p className={compact ? "sr-only" : "page-detail"}>{detail}</p></div>{action}</div>;
 }

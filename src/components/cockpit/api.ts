@@ -1,5 +1,6 @@
 /** Navigation and the request helpers every cockpit page uses. */
 import { reportLearningError } from "@/lib/cockpit/learning";
+import { SESSION_ENDED, sessionHasEnded, TESTER_MODE, withSessionSignals } from "@/lib/testerMode";
 
 export const navigate = (path: string) => {
   history.pushState({}, "", path);
@@ -33,7 +34,11 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const headers = new Headers(init?.headers);
   const testUserId = e2eTestUserId();
   if (testUserId) headers.set("x-test-user-id", testUserId);
-  const response = await fetch(path, { ...init, headers });
+  const response = await fetch(path, withSessionSignals({ ...init, headers }));
+  if (TESTER_MODE && sessionHasEnded(response)) {
+    dispatchEvent(new Event(SESSION_ENDED));
+    throw new ApiError("Your session has ended", 401, {});
+  }
   // An HTML page where data was expected means this server has no such route.
   if (response.ok && (response.headers.get("content-type") ?? "").includes("text/html")) {
     throw new ApiError("The server returned a page instead of data", response.status, {});

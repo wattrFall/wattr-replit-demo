@@ -22,7 +22,7 @@ try {
      ON CONFLICT (id) DO UPDATE SET updated_at = now()`,
     [userId],
   );
-  await client.query("INSERT INTO user_preferences (user_id) VALUES ($1) ON CONFLICT (user_id) DO NOTHING", [userId]);
+  await client.query("INSERT INTO user_preferences (user_id, theme) VALUES ($1, 'dark') ON CONFLICT (user_id) DO NOTHING", [userId]);
   await client.query(
     `INSERT INTO memberships (user_id, organization_id, role, is_admin)
      VALUES ($1, 'wattr-demo', 'MODEL_ADMIN', true)

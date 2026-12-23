@@ -20,5 +20,5 @@ export function canViewTopology(role: Role, isOwner = false) {
 export function defaultLandingPath(role: Role) {
   if (role === "PORTFOLIO_MANAGER") return "/portfolio";
   if (role === "MODEL_ADMIN") return "/facilities/{facilityId}/model";
-  return "/facilities/{facilityId}/operations";
+  return "/facilities/{facilityId}/tickets";
 }

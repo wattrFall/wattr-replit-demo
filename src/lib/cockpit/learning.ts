@@ -1,3 +1,5 @@
+import { TESTER_MODE } from "../testerMode";
+
 export const LEARNING_EVENT_NAMES = [
   "TUTORIAL_STEP_COMPLETED",
   "TUTORIAL_COMPLETED",
@@ -46,6 +48,7 @@ export function recordLearningEvent(
     simulatedAt?: number;
   } = {},
 ) {
+  if (TESTER_MODE) return Promise.resolve(false);
   return fetch("/api/learning/events", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -78,6 +81,7 @@ export function reportLearningError(
   code: string,
   context: { facilityId?: string; route?: string } = {},
 ) {
+  if (TESTER_MODE) return;
   void fetch("/api/learning/errors", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
