@@ -65,17 +65,5 @@ test("even a canonical fixture descriptor cannot enable the destructive QA path"
 });
 
 test("actual direct-test pool entry blocks even a valid target before construction", async () => {
-  const previousLease = process.env.WATTR_QA_FIXTURE_ID;
-  const previousUrl = process.env.DATABASE_URL;
-  // The helper cannot open a DB: its only statement calls the unconditional blocker.
-  try {
-    process.env.WATTR_QA_FIXTURE_ID = good.WATTR_QA_FIXTURE_ID;
-    process.env.DATABASE_URL = good.DATABASE_URL;
-    await assert.rejects(openDisposableTestPool(), /disabled until the isolated database runner/);
-  } finally {
-    if (previousLease === undefined) delete process.env.WATTR_QA_FIXTURE_ID;
-    else process.env.WATTR_QA_FIXTURE_ID = previousLease;
-    if (previousUrl === undefined) delete process.env.DATABASE_URL;
-    else process.env.DATABASE_URL = previousUrl;
-  }
+  await assert.rejects(openDisposableTestPool(good), /disabled until the isolated database runner/);
 });
