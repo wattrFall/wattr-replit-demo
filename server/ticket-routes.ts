@@ -346,7 +346,8 @@ export function registerTicketRoutes(deps: TicketRouteDependencies) {
 
     const type = req.body?.type as TicketType;
     if (!TICKET_TYPES.includes(type)) throw new RequestError(400, "Choose trouble, remote hands or interconnection");
-    const severity = type === "TROUBLE" ? Number(req.body?.severity) : null;
+    // Ticket severity is a JSON number; coercion would accept booleans, arrays and strings.
+    const severity = type === "TROUBLE" ? req.body?.severity : null;
     if (type === "TROUBLE" && ![1, 2, 3].includes(severity as number)) throw new RequestError(400, "Choose a severity from 1 (most urgent) to 3");
     const title = text(req.body?.title);
     if (!title) throw new RequestError(400, "Give the ticket a title");
