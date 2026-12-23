@@ -1217,35 +1217,41 @@ a.ticket-chip:hover { border-color:var(--cockpit-border); }
 @media (max-width:767px), (pointer:coarse) { .message-action { min-width:44px; min-height:44px; justify-content:center; } .ticket-chip { min-height:44px; } }
 .composer { padding-top:.75rem; }
 
-/* Front page: the problem in one line, the job played through, then the queue */
-.landing { display:flex; min-height:100dvh; max-width:1160px; flex-direction:column; margin:0 auto; padding:0 1.25rem; }
-.landing > header { display:flex; align-items:center; justify-content:space-between; padding:1rem 0; }
+/* Front page: one sentence and the queue itself */
+.landing { display:flex; min-height:100dvh; max-width:1200px; flex-direction:column; margin:0 auto; padding:0 1.25rem; }
+.landing > header { padding:1.25rem 0; }
 .landing > header .sidebar-brand { margin-left:-.5rem; }
+.landing > main { display:grid; flex:1; align-content:center; align-items:center; gap:3rem; padding:2rem 0; }
+.landing h1 { max-width:12em; font-size:clamp(38px, 5.2vw, 64px); font-weight:600; letter-spacing:-.035em; line-height:1.04; text-wrap:balance; }
+.landing main > div > p { max-width:36em; margin-top:1.25rem; color:var(--cockpit-muted); font-size:18px; line-height:1.55; }
+.landing-actions { display:flex; flex-wrap:wrap; align-items:center; gap:1rem 1.5rem; margin-top:2rem; }
 .landing :is(.button, .text-link) { min-height:44px; }
-.landing-hero { display:grid; gap:1.25rem 4rem; padding:clamp(1rem, 3.5vh, 3.5rem) 0 clamp(1.5rem, 4vh, 3rem); }
-.landing h1 { max-width:14em; font-size:clamp(32px, 3.9vw, 50px); font-weight:600; letter-spacing:-.035em; line-height:1.05; text-wrap:balance; }
-.landing-hero p, .landing-queue p { max-width:34em; color:var(--cockpit-muted); font-size:17px; line-height:1.55; text-wrap:pretty; }
-@media (min-width:960px) { .landing-hero { grid-template-columns:minmax(0,1.5fr) minmax(0,1fr); align-items:end; } }
-.landing-queue { display:grid; gap:2rem 5rem; align-items:center; padding:clamp(4rem, 12vh, 8rem) 0; }
-.landing-queue h2 { max-width:11em; margin-bottom:.875rem; font-size:clamp(28px, 3.2vw, 40px); font-weight:600; letter-spacing:-.028em; line-height:1.1; text-wrap:balance; }
-@media (min-width:960px) { .landing-queue { grid-template-columns:minmax(0,1fr) minmax(0,1.2fr); } }
-.landing > footer { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:0 1.5rem; border-top:1px solid var(--cockpit-border-soft); padding:.75rem 0; color:var(--cockpit-faint); font-size:13px; }
+.landing > footer { padding:1.25rem 0; color:var(--cockpit-faint); font-size:13px; }
 .queue-preview li { display:grid; grid-template-columns:20px minmax(0,1fr) auto; align-items:center; gap:.625rem .875rem; border-bottom:1px solid var(--cockpit-border-soft); padding:1rem 0; }
 .queue-preview .runway { grid-column:2 / -1; }
+@media (min-width:960px) { .landing > main { grid-template-columns:minmax(0,1.05fr) minmax(0,1fr); gap:5rem; } }
+
+/* How it works: the walk-through on its own page */
+.how-it-works > header { display:flex; align-items:center; justify-content:space-between; }
+.landing.how-it-works > main { display:block; padding:clamp(1.5rem, 5vh, 3.5rem) 0; }
+.landing.how-it-works h1 { max-width:none; margin-bottom:clamp(1.5rem, 4vh, 2.5rem); font-size:clamp(26px, 3vw, 38px); }
 
 /* The walk-through. The clock runs along the top; the job is the only thing in full strength. */
-.story { overflow:hidden; border:1px solid var(--cockpit-border-soft); border-radius:14px; background:var(--cockpit-surface); }
 .story-rail { display:grid; grid-template-columns:repeat(5, minmax(0,1fr)); }
-.story-rail button { display:flex; width:100%; min-height:60px; flex-direction:column; justify-content:center; border-top:3px solid var(--cockpit-border-soft); padding:.25rem 0 .25rem 1.25rem; color:var(--cockpit-faint); font-size:14px; font-weight:500; text-align:left; transition:border-color .3s ease, color .3s ease; }
+.story-rail { gap:.375rem; }
+.story-rail button { position:relative; display:flex; width:100%; min-height:60px; flex-direction:column; justify-content:center; border-top:3px solid var(--cockpit-border-soft); padding:.25rem 0; color:var(--cockpit-faint); font-size:14px; font-weight:500; text-align:left; transition:border-color .3s ease, color .3s ease; }
 .story-rail time { font-size:13px; font-weight:400; }
 .story-rail button:hover { color:var(--cockpit-text); }
 .story-rail .past button { border-color:color-mix(in srgb, var(--cockpit-primary) 55%, transparent); }
 .story-rail button[aria-current="step"] { border-color:var(--cockpit-primary); color:var(--cockpit-text); }
+.story[data-playing="true"] .story-rail button[aria-current="step"] { border-color:var(--cockpit-border-soft); }
+.story[data-playing="true"] .story-rail button[aria-current="step"]::before { position:absolute; top:-3px; right:0; left:0; height:3px; background:var(--cockpit-primary); content:""; transform-origin:left; animation:story-fill var(--step-ms) linear; }
 .cockpit .story-rail button:focus-visible { outline-offset:-4px; }
-.story-caption { padding:1.25rem 1.25rem 1.5rem; }
+.story-caption { display:flex; align-items:flex-start; justify-content:space-between; gap:1rem; padding:1.5rem 0; }
+.story-caption .button { flex:none; }
 .story-caption h2 { font-size:22px; font-weight:600; letter-spacing:-.015em; line-height:1.25; outline:none; }
 .story-caption p { margin-top:.25rem; color:var(--cockpit-muted); font-size:16px; line-height:1.5; }
-.story-stage { display:grid; gap:1.5rem; padding:0 1.25rem 1.25rem; }
+.story-stage { display:grid; gap:1.5rem; }
 .story-label { margin-bottom:.25rem; color:var(--cockpit-faint); font-size:13px; }
 .story-role { color:var(--cockpit-faint); font-size:var(--text-sm); }
 .story-chat .message { padding:.625rem 0; transition:opacity .35s ease; }
@@ -1254,13 +1260,9 @@ a.ticket-chip:hover { border-color:var(--cockpit-border); }
 .story-chat .request { margin:0 -.75rem; border-radius:10px; background:color-mix(in srgb, var(--cockpit-text) 6%, transparent); padding:.75rem; }
 .story-chat .request:hover { background:color-mix(in srgb, var(--cockpit-text) 6%, transparent); }
 .story-chat .button { margin-top:.75rem; }
-.story-ticket { display:flex; min-width:0; flex-direction:column; border:1px solid var(--cockpit-border-soft); border-radius:12px; background:var(--cockpit-bg); padding:1.25rem; }
+.story-empty { display:grid; place-items:center; border:1px dashed var(--cockpit-border); border-radius:12px; color:var(--cockpit-faint); font-size:16px; }
+.story-ticket { display:flex; min-width:0; flex-direction:column; border:1px solid var(--cockpit-border-soft); border-radius:12px; background:var(--cockpit-surface); padding:1.25rem; }
 .story-ticket h3 { margin:.5rem 0 .875rem; font-size:20px; font-weight:600; letter-spacing:-.012em; line-height:1.25; }
-.story-missing { align-self:start; border:1px dashed var(--cockpit-border); border-radius:12px; padding:1.25rem; }
-.story-missing dl { margin-top:.5rem; }
-.story-missing dl div { display:grid; grid-template-columns:7rem minmax(0,1fr); border-top:1px solid var(--cockpit-border-soft); padding:.875rem 0; font-size:16px; }
-.story-missing dl div:first-child { border-top:0; }
-.story-missing dt { color:var(--cockpit-faint); }
 .story-chat .ticket-chip { border-color:var(--cockpit-border); }
 .story-ticket dl { display:grid; grid-template-columns:repeat(2, minmax(0,1fr)); gap:.75rem; margin-top:1.25rem; }
 .story-ticket dt, .story-record time { color:var(--cockpit-faint); font-size:13px; }
@@ -1269,11 +1271,14 @@ a.ticket-chip:hover { border-color:var(--cockpit-border); }
 .story-next { display:flex; flex-wrap:wrap; gap:.5rem; margin-top:auto; padding-top:1.25rem; }
 @media (min-width:860px) {
   .story-stage { min-height:418px; grid-template-columns:minmax(0,1fr) minmax(0,1.15fr); gap:2rem; }
-  .story-ticket, .story-missing { grid-column:2; }
+  .story-ticket { grid-column:2; }
 }
 /* On a phone the chat shrinks to the request once it has become a ticket, so the ticket is in view. */
 @media (max-width:859px) {
-  .story-missing, .story .message.earlier { display:none; }
+  .story .message.earlier { display:none; }
+  .story-caption { min-height:12rem; }
+  .story-stage { min-height:30rem; align-content:start; }
+  .story-empty { display:none; }
   .story:not([data-step="0"]) .message:not(.request) { display:none; }
   .story-rail button { min-height:56px; align-items:center; padding:.25rem 0; font-size:12px; }
   .story-rail time { font-size:12px; }
@@ -1284,6 +1289,7 @@ a.ticket-chip:hover { border-color:var(--cockpit-border); }
   .story-ticket { animation:story-lift .45s cubic-bezier(.2,.8,.2,1); }
   .story-new { animation:story-mark 1.4s ease-out; }
 }
+@keyframes story-fill { from { transform:scaleX(0); } }
 @keyframes story-lift { from { opacity:0; transform:translateX(-48px) scale(.97); } }
 @keyframes story-mark { from { color:var(--cockpit-primary); } }
 @media (max-width:859px) { @keyframes story-lift { from { opacity:0; transform:translateY(-32px) scale(.97); } } }

@@ -21,7 +21,7 @@ import { FacilityBuilder } from "@/components/builder/FacilityBuilder";
 import { facilityAssets } from "@/lib/cockpit/facilityAssets";
 import { facilityPlant } from "@/lib/cockpit/simulation";
 import { ApiError, describeError, navigate, e2eTestUserId, FACILITIES_CHANGED, SESSION_CHANGED, api, post, patch, remove } from "./api";
-import { CLERK_LIGHT_APPEARANCE, Landing, PublicFrame, StateScreen } from "./PublicScreens";
+import { CLERK_LIGHT_APPEARANCE, HowItWorks, Landing, PublicFrame, StateScreen } from "./PublicScreens";
 import { Recommendation } from "./RecommendationPage";
 import { ThermalGraphPage } from "./ThermalGraphPage";
 import { FacilityIntelligencePage } from "@/components/intelligence/FacilityIntelligencePage";
@@ -853,10 +853,10 @@ export function CockpitApp(){
   useEffect(()=>{const on=()=>setPath(location.pathname);addEventListener("popstate",on);return()=>removeEventListener("popstate",on)},[]);
   useEffect(()=>{if(path==="/"&&(isSignedIn||testSignedIn))navigate("/portfolio")},[path,isSignedIn,testSignedIn]);
   useEffect(()=>{
-    const publicPath = path === "/" || path === "/demo/sandbox" || path.startsWith("/sign-in") || path.startsWith("/sign-up") || path.startsWith("/guest");
+    const publicPath = path === "/" || path === "/how-it-works" || path === "/demo/sandbox" || path.startsWith("/sign-in") || path.startsWith("/sign-up") || path.startsWith("/guest");
     if (isLoaded && !isSignedIn && !testSignedIn && !publicPath) navigate("/");
   },[isLoaded,isSignedIn,testSignedIn,path]);
-  if(path==="/demo/sandbox")return <SandboxShell/>; if(path.startsWith("/sign-in"))return <Auth/>; if(path.startsWith("/sign-up"))return <Auth up/>; if(path==="/")return <Landing/>;
+  if(path==="/demo/sandbox")return <SandboxShell/>; if(path.startsWith("/sign-in"))return <Auth/>; if(path.startsWith("/sign-up"))return <Auth up/>; if(path==="/how-it-works")return <HowItWorks/>; if(path==="/")return <Landing/>;
   // Invited guests (customer contacts, vendors) see only their conversations,
   // never the cockpit.
   if(path==="/guest"||path.startsWith("/guest/")){
