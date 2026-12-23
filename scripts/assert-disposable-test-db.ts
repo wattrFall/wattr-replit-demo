@@ -1,5 +1,4 @@
-import { openDisposableTestPool } from "./disposable-test-pool";
+import { blockDestructiveQaUntilIsolated } from "./disposable-test-db";
 
-const pool = await openDisposableTestPool();
-await pool.end();
-console.log("Disposable QA fixture identity verified.");
+// Intentionally fails before a migration, test server, or database connection.
+blockDestructiveQaUntilIsolated(process.env);
