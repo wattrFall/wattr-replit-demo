@@ -135,7 +135,7 @@ console.error = quiet;
     }
     return objects.get(name);
   } };
-  const visit = async () => (await worker.fetch(new Request("https://staging.example/", { headers: { "Cf-Access-Jwt-Assertion": "signed-token" } }), env)).json();
+  const visit = async () => (await worker.fetch(new Request("https://staging.example/api/me", { headers: { "Cf-Access-Jwt-Assertion": "signed-token" } }), env)).json();
   const home = "cockpit-apac-se";
   assert.deepEqual(await visit(), { from: home });
   await worker.scheduled({}, env);
