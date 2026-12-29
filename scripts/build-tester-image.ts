@@ -2,12 +2,14 @@
  * Builds everything the tester container needs into deploy/cloudflare/image:
  * the web app in tester mode, the server bundled into one file, and the
  * database scripts. The image then only copies finished files, so it is small,
- * quick to build and quick to wake up.
+ * quick to build and quick to wake up. The public front page is built beside it,
+ * for the Worker.
  */
 import { cp, mkdir, rm, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { build as bundle } from "esbuild";
 import { build } from "vite";
+import { buildWelcome } from "./build-tester-welcome";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const out = `${root}deploy/cloudflare/image`;
@@ -16,6 +18,7 @@ await rm(out, { recursive: true, force: true });
 await mkdir(`${out}/server`, { recursive: true });
 
 process.env.VITE_TESTER_MODE = "true";
+await buildWelcome();
 await Promise.all([
   build({ root, logLevel: "warn", build: { outDir: `${out}/dist`, emptyOutDir: true, chunkSizeWarningLimit: 2_000 } }),
   bundle({

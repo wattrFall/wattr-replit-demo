@@ -1,12 +1,16 @@
 /** The Worker in front of the tester environment, run here with a stand-in for its container. */
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
+import { PUBLIC_PATHS } from "../deploy/cloudflare/src/public-paths";
+import { buildWelcome } from "./build-tester-welcome";
 
 registerHooks({
   resolve: (specifier, context, next) => specifier === "cloudflare:workers"
     ? { url: `data:text/javascript,${encodeURIComponent("export class DurableObject { constructor(ctx, env) { this.ctx = ctx; this.env = env; } }")}`, format: "module", shortCircuit: true }
     : next(specifier, context),
 });
+// The real front page, as it ships. The build itself fails if any of the app is in it.
+const { files, modules } = await buildWelcome();
 const { default: worker, Cockpit } = await import("../deploy/cloudflare/src/index") as any;
 
 type Seen = { url: string; method: string; headers: Headers; body: string };
@@ -52,7 +56,53 @@ function environment(options: { readyAfter?: number; dies?: boolean } = {}) {
 
 // Without a token from the gate, nothing is served and the server is not even woken.
 const closed = environment();
-for (const path of ["/", "/api/me", "/session-check", "/internal/reset"]) assert.equal((await closed.go(path, {}, false)).status, 403, path);
+for (const path of ["/portfolio", "/api/me", "/session-check", "/internal/reset", "/assets/index.js", "/wattr-icon.png"]) assert.equal((await closed.go(path, {}, false)).status, 403, path);
+assert.equal(closed.starts.length, 0);
+
+// The front page is the whole of what a stranger can open. It comes from the
+// Worker's own files, the same with or without a token, and wakes nothing.
+closed.env.COCKPIT = { getByName: () => { throw new Error("a public request reached for the container"); } };
+const [html, , css, js, icon] = files;
+assert.deepEqual(files.map((file) => file.path), [...PUBLIC_PATHS]);
+for (const file of files) {
+  for (const signedIn of [false, true]) {
+    const answer = await closed.go(file.path, {}, signedIn);
+    assert.equal(answer.status, 200, file.path);
+    assert.equal(answer.headers.get("content-type"), file.type);
+    assert.equal(answer.headers.get("set-cookie"), null);
+    assert.match(answer.headers.get("content-security-policy"), /default-src 'none'/);
+    assert.match(answer.headers.get("x-robots-tag"), /noindex/);
+    assert.deepEqual(Buffer.from(await answer.arrayBuffer()), Buffer.from(file.body, file.base64 ? "base64" : "utf8"), file.path);
+  }
+  const head = await closed.go(file.path, { method: "HEAD" }, false);
+  assert.deepEqual([head.status, await head.text()], [200, ""]);
+  assert.equal((await closed.go(file.path, { headers: { "If-None-Match": `"${file.etag}"` } }, false)).status, 304);
+  assert.match((await closed.go(`${file.path}?v=${file.etag}`, {}, false)).headers.get("cache-control"), /immutable/);
+  assert.match((await closed.go(`${file.path}?v=old`, {}, false)).headers.get("cache-control"), /must-revalidate/, "an old version is never kept as the new one");
+  // Access opens a path for every method, so a made-up token could come with these.
+  for (const method of ["POST", "PUT", "PATCH", "DELETE", "OPTIONS"]) for (const signedIn of [false, true]) assert.equal((await closed.go(file.path, { method }, signedIn)).status, 405, `${method} ${file.path}`);
+}
+for (const [, address] of html.body.matchAll(/(?:src|href)="([^"?]+)/g)) assert.ok((PUBLIC_PATHS as readonly string[]).includes(address), `the page loads ${address}`);
+assert.ok(!/\bfetch\(|XMLHttpRequest|WebSocket|sendBeacon|\bimport\(/.test(js.body), "the page can call nothing");
+assert.deepEqual([...new Set(js.body.match(/["'`]\/[a-z][^"'`\s]*["'`]/g))].map((path) => path.slice(1, -1)).sort(), ["/how-it-works", "/portfolio"], "the only addresses it knows");
+assert.ok(js.body.includes("Log in") && !js.body.includes("Sign in to the demo"));
+assert.deepEqual(modules.filter((id) => !id.includes("node_modules") && !id.startsWith("\0")).filter((id) => ![
+  "src/welcome/main.tsx", "src/index.css", "src/lib/testerMode.ts", "src/lib/tickets/tickets.ts", "src/components/tickets/StatusMark.tsx",
+  "src/components/cockpit/PublicScreens.tsx", "src/components/cockpit/ChatStory.tsx", "src/components/cockpit/ui.tsx", "src/components/cockpit/api.ts",
+].includes(id)), [], "nothing else from the app is built in");
+assert.deepEqual(css.body.match(/cockpit-nav|handover|facility|sbx-|assistant|composer|twin/g), null, "the app's styles stay behind");
+assert.ok(icon.base64);
+
+// Another spelling of a public path is refused before any token is looked at, in
+// case Access takes it for the real one and lets a made-up token through.
+for (const path of [
+  "//", "/%2f", "/%252f", "/;x", "//how-it-works", "/how-it-works/", "/HOW-IT-WORKS", "/how%2dit%2dworks", "/how-it-works;x", "/how-it-works%20", "/x%2f..%2fhow-it-works", "/how-it-works%5c",
+  "/welcome", "/welcome/", "/Welcome/app.js", "/welcome/files.json", "/welcome/app.js/", "/welcome/app.js.map", "/welcome%2fapp.js", "/welcome/app.js%2fx", "/welcome//app.js", "/%77elcome/app.js", "/%2577elcome/app.js",
+]) for (const signedIn of [false, true]) assert.equal((await closed.go(path, {}, signedIn)).status, 404, path);
+// One that climbs out of a public path is an ordinary closed path.
+for (const path of ["/welcome/../api/me", "/welcome/%2e%2e/api/me", "/how-it-works/../api/me", "/welcome/..%2fapi%2fme", "/welcome/app.js/../../api/me", "//api/me", "/%2fapi/me", "/how-it-works/api/me", "/index.html"]) {
+  assert.equal((await closed.go(path, {}, false)).status, 403, path);
+}
 assert.equal(closed.starts.length, 0);
 
 // The session check never wakes the server, and the reset is not reachable from outside.
@@ -86,7 +136,7 @@ const redeploy = async (change: Record<string, string>) => {
   const env = { ...open.env, ...change };
   const next = new Cockpit(open.context, env);
   env.COCKPIT = { getByName: () => next };
-  return (await worker.fetch(new Request("https://staging.example/", { headers: { "Cf-Access-Jwt-Assertion": "signed-token" } }), env)).status;
+  return (await worker.fetch(new Request("https://staging.example/portfolio", { headers: { "Cf-Access-Jwt-Assertion": "signed-token" } }), env)).status;
 };
 assert.equal(await redeploy({}), 200);
 assert.deepEqual([open.starts.length, open.stops()], [2, 0]);
@@ -103,7 +153,7 @@ assert.deepEqual([reset.method, reset.url, reset.headers.get("x-wattr-reset-secr
 const quiet = console.error;
 console.error = () => {};
 const broken = environment({ dies: true });
-const page = await broken.go("/", { headers: { Accept: "text/html" } });
+const page = await broken.go("/portfolio", { headers: { Accept: "text/html" } });
 assert.equal(page.status, 503);
 assert.match(await page.text(), /Waking the sample environment/);
 assert.equal((await broken.go("/api/me")).status, 503);
