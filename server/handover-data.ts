@@ -167,12 +167,12 @@ export async function getHandover(db: Db, facilityId: string, handoverId: string
 export async function currentHandoverContents(db: Db, facilityId: string, at?: Date): Promise<HandoverContents> {
   // Action updates are stamped by the database clock, so "this shift" is
   // measured on the same clock.
-  const now = at ?? new Date((await db.query("SELECT now() AS now")).rows[0].now);
-  const last = await db.query(
-    "SELECT issued_at FROM shift_handovers WHERE facility_id = $1 ORDER BY issued_at DESC LIMIT 1",
+  const clock = await db.query(
+    "SELECT now() AS now, (SELECT max(issued_at) FROM shift_handovers WHERE facility_id = $1) AS last_issued_at",
     [facilityId],
   );
-  const since = last.rows[0] ? iso(last.rows[0].issued_at) : null;
+  const now = at ?? new Date(clock.rows[0].now);
+  const since = clock.rows[0].last_issued_at ? iso(clock.rows[0].last_issued_at) : null;
   const [actions, incidents, decisions, tickets] = await Promise.all([
     listActions(db, facilityId, "OPEN"),
     db.query(

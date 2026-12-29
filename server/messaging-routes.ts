@@ -21,7 +21,7 @@ import { decryptMessage, encryptMessage, messageKey, MessagingUnavailableError }
 import { facilityPeople, personName } from "./handover-data";
 
 type MessagingRequest = Request & { userId?: string };
-type FacilityPermission = { organization_id: string; role: string };
+type FacilityPermission = { organization_id: string; role: string; can_write: boolean };
 
 export type MessagingRouteDependencies = {
   app: {
@@ -31,7 +31,8 @@ export type MessagingRouteDependencies = {
   pool: pg.Pool;
   requireAuth: RequestHandler;
   organizationId: string;
-  facilityPermission: (userId: string, facilityId: string, capability?: Capability) => Promise<FacilityPermission | undefined>;
+  facilityPermission: (userId: string, target: string | { conversation: string }, capability?: Capability) => Promise<FacilityPermission | undefined>;
+  requestPermission: (req: object, userId: string, facilityId: string) => Promise<FacilityPermission | undefined>;
 };
 
 export type ConversationKind = "CHANNEL" | "RECORD" | "DIRECT" | "GROUP";
@@ -42,7 +43,7 @@ type ConversationRow = {
   created_at: string; last_message_at: string | null;
 };
 type MemberRow = { member_kind: "STAFF" | "GUEST"; removed_at: string | null; display_label: string | null };
-export type Access = { conversation: ConversationRow; as: "STAFF" | "GUEST"; canManage: boolean };
+export type Access = { conversation: ConversationRow; as: "STAFF" | "GUEST"; canWrite: boolean; canManage: boolean };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const FACILITY_ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
@@ -82,8 +83,6 @@ export function registerMessagingRoutes(deps: MessagingRouteDependencies) {
     };
 
   const staffView = (userId: string, facilityId: string) => deps.facilityPermission(userId, facilityId, "view");
-  const canWrite = async (userId: string, facilityId: string) =>
-    Boolean(await deps.facilityPermission(userId, facilityId, "operate") || await deps.facilityPermission(userId, facilityId, "engineer"));
 
   async function ensureUser(userId: string) {
     await pool.query("INSERT INTO users (id, display_name) VALUES ($1, 'Wattr User') ON CONFLICT (id) DO NOTHING", [userId]);
@@ -100,7 +99,6 @@ export function registerMessagingRoutes(deps: MessagingRouteDependencies) {
   }
 
   async function loadConversation(conversationId: string) {
-    if (!UUID.test(conversationId)) return undefined;
     const result = await pool.query(
       `SELECT c.id, c.facility_id, f.name AS facility_name, c.kind, c.title, c.record_kind, c.record_id,
               c.created_at, c.last_message_at
@@ -120,25 +118,30 @@ export function registerMessagingRoutes(deps: MessagingRouteDependencies) {
   }
 
   async function access(userId: string, conversationId: string): Promise<Access> {
-    const conversation = await loadConversation(conversationId);
+    if (!UUID.test(conversationId)) throw notFound();
+    const [conversation, staff, member] = await Promise.all([
+      loadConversation(conversationId),
+      deps.facilityPermission(userId, { conversation: conversationId }),
+      membership(conversationId, userId),
+    ]);
     if (!conversation) throw notFound();
-    const [staff, member] = await Promise.all([staffView(userId, conversation.facility_id), membership(conversation.id, userId)]);
     const active = member && !member.removed_at;
     if (staff) {
       if ((conversation.kind === "DIRECT" || conversation.kind === "GROUP") && !active) throw notFound();
       return {
         conversation,
         as: "STAFF",
-        canManage: conversation.kind !== "DIRECT" && await canWrite(userId, conversation.facility_id),
+        canWrite: staff.can_write,
+        canManage: conversation.kind !== "DIRECT" && staff.can_write,
       };
     }
-    if (active && member.member_kind === "GUEST") return { conversation, as: "GUEST", canManage: false };
+    if (active && member.member_kind === "GUEST") return { conversation, as: "GUEST", canWrite: false, canManage: false };
     throw notFound();
   }
 
-  async function requireStaff(userId: string, facilityId: string) {
+  async function requireStaff(req: MessagingRequest, facilityId: string) {
     if (!FACILITY_ID.test(facilityId)) throw new RequestError(404, "Facility unavailable");
-    const permission = await staffView(userId, facilityId);
+    const permission = await deps.requestPermission(req, req.userId!, facilityId);
     if (!permission) throw new RequestError(404, "Facility unavailable");
     return permission;
   }
@@ -274,10 +277,9 @@ export function registerMessagingRoutes(deps: MessagingRouteDependencies) {
 
   app.get("/api/messages/facilities/:facilityId/conversations", requireAuth, route(async (req, res) => {
     const facilityId = String(req.params.facilityId);
-    await requireStaff(req.userId!, facilityId);
+    await requireStaff(req, facilityId);
     messageKey();
-    await ensureChannel(facilityId);
-    res.json(await summaries(
+    const list = () => summaries(
       req.userId!,
       `c.facility_id = $2 AND (
          c.kind = 'CHANNEL'
@@ -285,7 +287,11 @@ export function registerMessagingRoutes(deps: MessagingRouteDependencies) {
          OR (c.kind IN ('DIRECT','GROUP') AND m.user_id IS NOT NULL AND m.removed_at IS NULL)
        )`,
       [facilityId],
-    ));
+    );
+    const found = await list();
+    if (found.some((conversation) => conversation.kind === "CHANNEL")) return res.json(found);
+    await ensureChannel(facilityId);
+    res.json(await list());
   }));
 
   /** A guest's conversations, across every facility that invited them. */
@@ -300,14 +306,14 @@ export function registerMessagingRoutes(deps: MessagingRouteDependencies) {
 
   app.get("/api/messages/facilities/:facilityId/people", requireAuth, route(async (req, res) => {
     const facilityId = String(req.params.facilityId);
-    const permission = await requireStaff(req.userId!, facilityId);
+    const permission = await requireStaff(req, facilityId);
     res.json((await facilityPeople(pool, facilityId, permission.organization_id)).filter((person) => person.id !== req.userId));
   }));
 
   app.post("/api/messages/facilities/:facilityId/conversations", requireAuth, route(async (req, res) => {
     const userId = req.userId!;
     const facilityId = String(req.params.facilityId);
-    await requireStaff(userId, facilityId);
+    await requireStaff(req, facilityId);
     const raw = Array.isArray(req.body?.memberIds) ? req.body.memberIds : [];
     const memberIds = [...new Set(raw.filter((id: unknown): id is string => typeof id === "string" && id !== userId))] as string[];
     if (!memberIds.length) throw new RequestError(400, "Choose at least one person");
@@ -404,7 +410,7 @@ export function registerMessagingRoutes(deps: MessagingRouteDependencies) {
   app.post("/api/messages/facilities/:facilityId/record-threads", requireAuth, route(async (req, res) => {
     const userId = req.userId!;
     const facilityId = String(req.params.facilityId);
-    await requireStaff(userId, facilityId);
+    await requireStaff(req, facilityId);
     const recordId = typeof req.body?.recordId === "string" ? req.body.recordId : "";
     const thread = await ensureRecordThread(pool, facilityId, req.body?.recordKind, recordId, userId);
     res.status(thread.created ? 201 : 200).json({ id: thread.id });
@@ -436,11 +442,10 @@ export function registerMessagingRoutes(deps: MessagingRouteDependencies) {
     const userId = req.userId!;
     const granted = await access(userId, String(req.params.conversationId));
     const after = typeof req.query.after === "string" && !Number.isNaN(Date.parse(req.query.after)) ? req.query.after : null;
-    const [list, people, tickets, ticketWriter] = await Promise.all([
+    const [list, people, tickets] = await Promise.all([
       messagesFor(granted.conversation.id, after),
       members(granted.conversation.id),
       messageTickets(granted, userId),
-      granted.as === "STAFF" ? canWrite(userId, granted.conversation.facility_id) : Promise.resolve(false),
     ]);
     await markRead(granted, userId);
     const { conversation } = granted;
@@ -455,7 +460,7 @@ export function registerMessagingRoutes(deps: MessagingRouteDependencies) {
         recordKind: conversation.record_kind,
         recordId: conversation.record_id,
       },
-      you: { userId, as: granted.as, canManage: granted.canManage, canCreateTickets: ticketWriter },
+      you: { userId, as: granted.as, canManage: granted.canManage, canCreateTickets: granted.canWrite },
       // Staff reach the channel and record threads through their facility
       // grant; guests are always listed by name.
       audience: conversation.kind === "CHANNEL" || conversation.kind === "RECORD"
@@ -468,33 +473,28 @@ export function registerMessagingRoutes(deps: MessagingRouteDependencies) {
 
   app.post("/api/messages/conversations/:conversationId/messages", requireAuth, route(async (req, res) => {
     const userId = req.userId!;
-    const granted = await access(userId, String(req.params.conversationId));
+    const [granted, recent] = await Promise.all([
+      access(userId, String(req.params.conversationId)),
+      pool.query(
+        "SELECT count(*)::int AS count FROM messages WHERE author_user_id = $1 AND created_at > now() - interval '1 minute'",
+        [userId],
+      ),
+    ]);
     const body = typeof req.body?.body === "string" ? req.body.body.trim() : "";
     if (!body) throw new RequestError(400, "Write a message first");
     if (body.length > MAX_BODY) throw new RequestError(400, `Keep messages to ${MAX_BODY.toLocaleString()} characters`);
-    const recent = await pool.query(
-      "SELECT count(*)::int AS count FROM messages WHERE author_user_id = $1 AND created_at > now() - interval '1 minute'",
-      [userId],
-    );
     if (recent.rows[0].count >= MESSAGES_PER_MINUTE) throw new RequestError(429, "You are sending messages too quickly. Wait a moment.");
     const id = randomUUID();
     const encrypted = encryptMessage(body, { messageId: id, conversationId: granted.conversation.id });
-    const client = await pool.connect();
-    try {
-      await client.query("BEGIN");
-      const inserted = await client.query(
-        `INSERT INTO messages (id, conversation_id, author_user_id, body_ciphertext, body_iv, body_tag, key_id)
-         VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING created_at`,
-        [id, granted.conversation.id, userId, encrypted.ciphertext, encrypted.iv, encrypted.tag, encrypted.keyId],
-      );
-      await client.query("UPDATE conversations SET last_message_at = $2 WHERE id = $1", [granted.conversation.id, inserted.rows[0].created_at]);
-      await client.query("COMMIT");
-    } catch (error) {
-      await client.query("ROLLBACK");
-      throw error;
-    } finally {
-      client.release();
-    }
+    // One statement, so the message and the time on its conversation are saved together or not at all.
+    await pool.query(
+      `WITH sent AS (
+         INSERT INTO messages (id, conversation_id, author_user_id, body_ciphertext, body_iv, body_tag, key_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING conversation_id, created_at
+       )
+       UPDATE conversations c SET last_message_at = sent.created_at FROM sent WHERE c.id = sent.conversation_id`,
+      [id, granted.conversation.id, userId, encrypted.ciphertext, encrypted.iv, encrypted.tag, encrypted.keyId],
+    );
     await markRead(granted, userId);
     res.status(201).json({ id });
   }));
@@ -613,5 +613,5 @@ export function registerMessagingRoutes(deps: MessagingRouteDependencies) {
     res.json({ members: await members(granted.conversation.id) });
   }));
 
-  return { access, ensureRecordThread, audit, canWrite };
+  return { access, ensureRecordThread, audit };
 }

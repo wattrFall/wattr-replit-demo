@@ -22,7 +22,7 @@ import {
 } from "./handover-data";
 
 type HandoverRequest = Request & { userId?: string };
-type FacilityPermission = { organization_id: string; role: string };
+type FacilityPermission = { organization_id: string; role: string; can_write: boolean };
 
 export type HandoverRouteDependencies = {
   app: {
@@ -33,7 +33,6 @@ export type HandoverRouteDependencies = {
   requireAuth: RequestHandler;
   ensureDemoAccess: (userId: string) => Promise<void>;
   requireFacilityAccess: (userId: string, facilityId: string, res: Response, capability?: Capability) => Promise<FacilityPermission | undefined>;
-  facilityPermission: (userId: string, facilityId: string, capability?: Capability) => Promise<FacilityPermission | undefined>;
 };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -57,17 +56,10 @@ export function registerHandoverRoutes(deps: HandoverRouteDependencies) {
     return permission ? { facilityId, permission } : undefined;
   }
 
-  async function canWrite(userId: string, facilityId: string) {
-    return Boolean(
-      await deps.facilityPermission(userId, facilityId, "operate") ||
-      await deps.facilityPermission(userId, facilityId, "engineer"),
-    );
-  }
-
   async function writer(req: HandoverRequest, res: Response) {
     const context = await viewer(req, res);
     if (!context) return undefined;
-    if (!await canWrite(req.userId!, context.facilityId)) {
+    if (!context.permission.can_write) {
       res.status(403).json({ error: WRITE_FORBIDDEN });
       return undefined;
     }
@@ -93,18 +85,17 @@ export function registerHandoverRoutes(deps: HandoverRouteDependencies) {
     const context = await viewer(req, res);
     if (!context) return;
     const { facilityId, permission } = context;
-    const [current, handovers, people, writable] = await Promise.all([
+    const [current, handovers, people] = await Promise.all([
       currentHandoverContents(pool, facilityId),
       listHandovers(pool, facilityId),
       facilityPeople(pool, facilityId, permission.organization_id),
-      canWrite(req.userId!, facilityId),
     ]);
     // The most recent handover is the one the incoming shift must take on.
     const latest = handovers[0];
     const awaitingYou = latest && !latest.acknowledged_at && latest.author_user_id !== req.userId &&
       (!latest.incoming_user_id || latest.incoming_user_id === req.userId)
       ? latest : null;
-    res.json({ current, handovers, people, canWrite: writable, userId: req.userId, awaitingYou });
+    res.json({ current, handovers, people, canWrite: permission.can_write, userId: req.userId, awaitingYou });
   });
 
   app.get("/api/facilities/:facilityId/actions", requireAuth, async (req: HandoverRequest, res: Response) => {
