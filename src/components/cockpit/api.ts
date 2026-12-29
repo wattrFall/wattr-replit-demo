@@ -6,6 +6,16 @@ export const navigate = (path: string) => {
   history.pushState({}, "", path);
   dispatchEvent(new PopStateEvent("popstate"));
 };
+/**
+ * A move the app makes by itself. In the invite-only copy it leaves no entry
+ * behind, or pressing Back would land on it and be sent forward again, and
+ * nobody could return to the front page they logged in from.
+ */
+export const redirect = (path: string) => {
+  if (!TESTER_MODE) return navigate(path);
+  history.replaceState({}, "", path);
+  dispatchEvent(new PopStateEvent("popstate"));
+};
 export const e2eTestUserId = () =>
   (globalThis as typeof globalThis & { __WATTR_E2E_USER_ID__?: string }).__WATTR_E2E_USER_ID__;
 

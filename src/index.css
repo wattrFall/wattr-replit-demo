@@ -1236,6 +1236,7 @@ a.ticket-chip:hover { border-color:var(--cockpit-border); }
 .landing main > div > p { max-width:36em; margin-top:1.25rem; color:var(--cockpit-muted); font-size:18px; line-height:1.55; }
 .landing-actions { display:flex; flex-wrap:wrap; align-items:center; gap:1rem 1.5rem; margin-top:2rem; }
 .landing :is(.button, .text-link) { min-height:44px; }
+.landing a:focus-visible { outline:3px solid var(--cockpit-primary); outline-offset:3px; }
 .landing > footer { padding:1.25rem 0; color:var(--cockpit-faint); font-size:13px; }
 .queue-preview li { display:grid; grid-template-columns:20px minmax(0,1fr) auto; align-items:center; gap:.625rem .875rem; border-bottom:1px solid var(--cockpit-border-soft); padding:1rem 0; }
 .queue-preview .runway { grid-column:2 / -1; }

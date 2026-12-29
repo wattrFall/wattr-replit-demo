@@ -1,6 +1,6 @@
 /**
  * Set when the app is built for the hosted, invite-only copy. Cloudflare Access
- * signs people in before a page loads, so that build carries no sign-in of its
+ * signs people in before the app loads, so that build carries no sign-in of its
  * own, sends no usage events and offers no uploads. The server enforces all of
  * this whatever the browser does; see server/tester-mode.ts.
  */
@@ -10,6 +10,8 @@ export const TESTER_MODE = import.meta.env?.VITE_TESTER_MODE === "true";
 /** Answered at the edge, so checking it wakes neither the server nor the database. */
 export const SESSION_CHECK_PATH = "/session-check";
 export const SIGN_OUT_PATH = "/cdn-cgi/access/logout";
+/** Logging in is an ordinary visit to a page behind the gate: Access signs the person in and brings them back to it. */
+export const CONSOLE_PATH = "/portfolio";
 export const SESSION_ENDED = "wattr:session-ended";
 
 /** Access answers an ended session with 401 or a redirect to its sign-in page. */
