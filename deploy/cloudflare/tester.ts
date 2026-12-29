@@ -107,6 +107,21 @@ export function databaseAddress(input: string) {
   return url.toString();
 }
 
+/** Neon's addresses name their region. src/index.ts and cloudflare.config.ts put the server beside this one. */
+const DATABASE_REGION = "ap-southeast-1";
+/** Warns, without stopping, when the server and its database would run far apart. Never shows the address. */
+export function placementWarning(databaseUrl: string) {
+  const region = new URL(databaseUrl).hostname.match(/\.([a-z]+(?:-[a-z]+)+-\d+)\.(?:aws|azure)\.neon\.tech$/)?.[1];
+  if (region === DATABASE_REGION) return undefined;
+  return `${region ? `The database is in ${region}` : "This cannot tell where the database is"}, and the server runs near ${DATABASE_REGION} (Singapore). Far apart, every page is slow. See "Where it runs" in deploy/cloudflare/README.md.`;
+}
+
+function checkPlacement() {
+  const address = readFileSync(secretsFile, "utf8").match(/^DATABASE_URL="(.+)"$/m)?.[1];
+  const warning = address && placementWarning(address);
+  say(warning ? `\nWarning: ${warning}` : "The database is in Singapore, beside the server.");
+}
+
 async function ensureSecrets() {
   if (existsSync(secretsFile)) return;
   say("\nPaste the database address from Neon. It stays hidden, and is kept only on this Mac and in Cloudflare.");
@@ -282,6 +297,7 @@ const commands: Record<string, (args: string[]) => Promise<void> | void> = {
     ensureAccount();
     const teamDomain = ensureTeamDomain();
     await ensureSecrets();
+    checkPlacement();
     buildImage();
     if (!workerId()) {
       say("\nUploading the app. It has no public address yet.");

@@ -109,4 +109,42 @@ assert.match(await page.text(), /Waking the sample environment/);
 assert.equal((await broken.go("/api/me")).status, 503);
 assert.equal(broken.starts.length, 2, "a failed start is tried again");
 console.error = quiet;
+// Every request and the nightly job go to one object placed beside the database, and
+// the container left at the old place is stopped once, before the new one starts.
+{
+  const events: string[] = [];
+  const objects = new Map<string, any>();
+  const hints = new Map<string, unknown>();
+  const env: any = { ...open.env };
+  let running = "cockpit"; // as a deploy finds it: the former object's container is awake
+  env.COCKPIT = { getByName: (name: string, options?: { locationHint?: string }) => {
+    if (options) hints.set(name, options.locationHint);
+    if (!objects.has(name)) {
+      const stored = new Map<string, unknown>();
+      const container = {
+        get running() { return running === name; },
+        start() { assert.equal(running, "", "only one container at a time"); running = name; events.push(`start ${name}`); },
+        async destroy() { running = ""; events.push(`stop ${name}`); },
+        async setInactivityTimeout() {},
+        getTcpPort: () => ({ fetch: async () => Response.json({ from: name }) }),
+      };
+      objects.set(name, new Cockpit({
+        container, blockConcurrencyWhile: (work: () => unknown) => work(),
+        storage: { get: async (key: string) => stored.get(key), put: async (key: string, value: unknown) => { stored.set(key, value); } },
+      }, env));
+    }
+    return objects.get(name);
+  } };
+  const visit = async () => (await worker.fetch(new Request("https://staging.example/", { headers: { "Cf-Access-Jwt-Assertion": "signed-token" } }), env)).json();
+  const home = "cockpit-apac-se";
+  assert.deepEqual(await visit(), { from: home });
+  await worker.scheduled({}, env);
+  assert.deepEqual(events, ["stop cockpit", `start ${home}`]);
+  assert.deepEqual([...hints], [[home, "apac-se"]]);
+  running = ""; // asleep; waking does not disturb the old place again
+  objects.get("cockpit").retire = () => { throw new Error("already moved"); };
+  await visit();
+  assert.deepEqual(events.slice(2), [`start ${home}`]);
+}
+
 console.log("Tester Worker checks passed.");

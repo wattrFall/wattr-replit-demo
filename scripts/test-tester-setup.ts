@@ -4,13 +4,19 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { databaseAddress } from "../deploy/cloudflare/tester";
+import { databaseAddress, placementWarning } from "../deploy/cloudflare/tester";
 
 // Neon's address, as each of its copy buttons gives it.
 const direct = "postgresql://u:p%40ss@ep-cool-1.ap-southeast-1.aws.neon.tech/neondb?sslmode=verify-full";
 assert.equal(databaseAddress("postgresql://u:p%40ss@ep-cool-1-pooler.ap-southeast-1.aws.neon.tech/neondb?sslmode=require&channel_binding=require"), direct);
 assert.equal(databaseAddress("psql 'postgresql://u:p%40ss@ep-cool-1.ap-southeast-1.aws.neon.tech/neondb?sslmode=require'"), direct);
 for (const bad of ["", "hello", "postgresql://u@host/db", "postgresql://u:p@host"]) assert.throws(() => databaseAddress(bad));
+
+// The server is placed in Singapore, so a database anywhere else is pointed out, without showing its address.
+assert.equal(placementWarning(direct), undefined);
+assert.match(placementWarning(direct.replace("ap-southeast-1", "us-east-2"))!, /in us-east-2, and the server runs near ap-southeast-1/);
+assert.match(placementWarning("postgresql://u:secret@db.example.com/x")!, /cannot tell where the database is/);
+assert.doesNotMatch(placementWarning("postgresql://u:secret@ep-cool-1.eu-central-1.aws.neon.tech/x")!, /secret|ep-cool/);
 
 const work = mkdtempSync(join(tmpdir(), "wattr-setup-"));
 const folder = join(work, "deploy/cloudflare");
