@@ -1,0 +1,46 @@
+{
+ "label": "opt-half-cpu",
+ "image": "wattr-lag-tester:after1",
+ "dbRtt": 3,
+ "cpus": "0.5",
+ "raw": {
+  "first ever boot (empty database)": [
+   2431.2355000000002
+  ],
+  "cold: container start to first answer": [
+   396.2026250000008,
+   385.99025000000074,
+   394.1113750000004,
+   376.6158749999995,
+   709.9677080000001
+  ],
+  "cold: first /api/me": [
+   216.24583299999995,
+   218.13116700000046,
+   216.65479200000118,
+   227.5131249999995,
+   234.86854099999982
+  ],
+  "cold: first tickets list": [
+   221.12620900000002,
+   219.15037500000017,
+   219.38104199999907,
+   235.77895800000078,
+   239.79466700000012
+  ],
+  "cold: start to tickets data": [
+   1448.7943330000007,
+   1434.4801250000019,
+   1440.8189170000005,
+   1453.4665409999998,
+   1813.153166
+  ]
+ },
+ "median": {
+  "first ever boot (empty database)": 2431,
+  "cold: container start to first answer": 394,
+  "cold: first /api/me": 218,
+  "cold: first tickets list": 221,
+  "cold: start to tickets data": 1449
+ }
+}
