@@ -1,9 +1,11 @@
 /**
- * The only way in to the tester environment. Cloudflare Access has already
- * checked who is asking by the time this runs; the server behind it checks the
- * signed token again, so neither one relies on the other being set up right.
+ * The only way in to the tester environment. The front page is public and is
+ * answered from here. For everything else, Cloudflare Access has already checked
+ * who is asking by the time this runs; the server behind it checks the signed
+ * token again, so neither one relies on the other being set up right.
  */
 import { DurableObject } from "cloudflare:workers";
+import { welcome } from "./welcome.ts";
 
 export interface Env {
   COCKPIT: DurableObjectNamespace<Cockpit>;
@@ -101,6 +103,9 @@ const refuse = (status: number, error: string) =>
 
 export default {
   async fetch(request, env) {
+    // Before the token check, and the same answer with or without one.
+    const page = welcome(request);
+    if (page) return page;
     // If the gate were ever removed by mistake, nothing would be served or woken up.
     if (!request.headers.get("Cf-Access-Jwt-Assertion")) return refuse(403, "Sign in through the invited link");
     const { pathname } = new URL(request.url);

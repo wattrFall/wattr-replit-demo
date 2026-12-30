@@ -5,7 +5,7 @@
  *   invite <email> ...   let someone in
  *   revoke <email>       take them off the list and end their open sessions
  *   list                 who is invited
- *   check                prove the addresses are closed to everyone else
+ *   check                prove only the front page is open, and the app is closed to everyone else
  *   connect <host>       serve another address, such as app.usewattr.com
  *   login                sign in to Cloudflare again, with another account
  *   offline              remove every public address; nothing else is deleted
@@ -15,14 +15,17 @@
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync, realpathSync, statfsSync, writeFileSync } from "node:fs";
+import https from "node:https";
 import { createInterface } from "node:readline/promises";
 import { Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
+import { PUBLIC_PATHS } from "./src/public-paths.ts";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const stateFile = `${here}.state.json`;
 const secretsFile = `${here}.secrets`;
+const welcomeFile = `${here}welcome/files.json`;
 
 const ZONE = "usewattr.com";
 const STAGING = `staging.${ZONE}`;
@@ -182,34 +185,65 @@ function savePolicy(emails: string[], policy?: any) {
   return saved;
 }
 
-function ensureGate(email: string) {
+/** The paths the gate lets anyone open, or undefined if it holds any rule this script would not have written. */
+function openPaths(app: any): string[] | undefined {
+  const paths: string[] = [];
+  for (const destination of app?.destinations ?? []) {
+    for (const rule of destination.overrides ?? []) {
+      if (rule.behavior !== "public" || typeof rule.path_pattern !== "string") return undefined;
+      paths.push(rule.path_pattern);
+    }
+  }
+  return paths.sort();
+}
+
+/** Writes the one gate in front of the whole Worker, with only the given paths open to everyone. */
+function saveGate(open: readonly string[]) {
   const codes = all<any>("zero-trust", "identity-providers", "list").find((item) => item.type === "onetimepin")
     ?? cf("zero-trust", "identity-providers", "create", "--body", JSON.stringify({ name: "Email code", type: "onetimepin", config: {} }));
-  let policy = findPolicy();
-  if (!policy) policy = savePolicy([email]);
-  else if (!invitedEmails(policy).includes(email)) policy = savePolicy([...invitedEmails(policy), email], policy);
+  const policy = findPolicy();
+  if (!policy) throw new Stop("The invited list is missing. Run setup again.");
   const worker = workerId();
   if (!worker) throw new Stop(`The ${WORKER} Worker is missing. Run setup again.`);
   // Attached to the Worker itself, so it covers every address the Worker ever gets.
   const body = JSON.stringify({
-    type: "self_hosted", name: NAME, destinations: [{ type: "worker", worker_id: worker }],
+    type: "self_hosted", name: NAME,
+    destinations: [{ type: "worker", worker_id: worker, ...(open.length ? { overrides: open.map((path) => ({ behavior: "public", path_pattern: path })) } : {}) }],
     allowed_idps: [codes.id], auto_redirect_to_identity: true, session_duration: "24h", app_launcher_visible: false,
     http_only_cookie_attribute: true, same_site_cookie_attribute: "lax", policies: [{ id: policy.id, precedence: 1 }],
   });
   const existing = findApp();
   const app = existing ? cf("zero-trust", "access", "applications", "update", existing.id, "--body", body) : cf("zero-trust", "access", "applications", "create", "--body", body);
-  verifyGate();
+  verifyGate(open);
   return app.aud as string;
 }
 
+/**
+ * Before a new version is uploaded, the gate keeps open only what was open and
+ * still should be. Newly public paths wait until the version that knows them is live.
+ */
+function ensureGate(email: string) {
+  const policy = findPolicy();
+  if (!policy) savePolicy([email]);
+  else if (!invitedEmails(policy).includes(email)) savePolicy([...invitedEmails(policy), email], policy);
+  const open = openPaths(findApp()) ?? [];
+  return saveGate(PUBLIC_PATHS.filter((path) => open.includes(path)));
+}
+
 /** Reads the gate back from Cloudflare rather than trusting that it was saved. */
-function verifyGate() {
+function verifyGate(open: readonly string[] = PUBLIC_PATHS) {
   const app = findApp();
   const worker = workerId();
   const problems: string[] = [];
   if (!app) problems.push("there is no gate");
   else {
-    if (!app.destinations?.some((item: any) => item.type === "worker" && item.worker_id === worker)) problems.push("the gate does not cover this Worker");
+    if (app.destinations?.length !== 1 || app.destinations[0].type !== "worker" || !worker || app.destinations[0].worker_id !== worker) problems.push("the gate does not cover this Worker, and only this Worker");
+    const found = openPaths(app);
+    if (!found) problems.push("the gate has a path rule this script did not write");
+    else if (JSON.stringify(found) !== JSON.stringify([...open].sort())) {
+      const extra = found.filter((path) => !open.includes(path));
+      problems.push(extra.length ? `the gate opens ${extra.join(", ")} to everyone` : "the front page is not open to everyone yet. Run setup to open it");
+    }
     if (app.policies?.length !== 1 || app.policies[0].name !== NAME) problems.push("the gate has rules other than the invited list");
     if (app.allowed_idps?.length !== 1) problems.push("the gate allows a sign-in method other than the email code");
   }
@@ -229,8 +263,47 @@ function buildImage() {
   run("npm", ["run", "build:tester"], { cwd: root });
 }
 
-type Probe = { host: string; path: string; init?: RequestInit };
-/** A stranger's view: with no code, and with made-up credentials, nothing may answer. */
+type Probe = { host: string; path: string; method?: string; headers?: Record<string, string> };
+type Answer = { status: number; location: string; type: string; cookie: boolean; body: string };
+
+/** Sends the path exactly as written. fetch() would tidy the disguised ones first, and test nothing. */
+function ask({ host, path, method = "GET", headers = {} }: Probe): Promise<Answer> {
+  return new Promise((resolve, reject) => {
+    const request = https.request({ host, path, method, headers, agent: false, signal: AbortSignal.timeout(20_000) }, (response) => {
+      const chunks: Buffer[] = [];
+      response.on("data", (chunk) => chunks.push(chunk));
+      response.on("error", reject);
+      response.on("end", () => resolve({
+        status: response.statusCode ?? 0, location: response.headers.location ?? "", type: response.headers["content-type"] ?? "",
+        cookie: Boolean(response.headers["set-cookie"]), body: Buffer.concat(chunks).toString("latin1"),
+      }));
+    });
+    request.on("error", reject);
+    request.end();
+  });
+}
+
+const PAGE_TYPES: Record<string, string> = { css: "text/css", js: "text/javascript", png: "image/png" };
+/** Undefined when a public path answered with its own static file, and otherwise what is wrong with it. */
+function publicProblem(path: string, answer: Answer) {
+  if (answer.status !== 200) return `answered ${answer.status} instead of the front page`;
+  if (!answer.type.startsWith(PAGE_TYPES[path.split(".")[1]] ?? "text/html")) return `answered with ${answer.type || "no type"}`;
+  if (answer.cookie) return "set a cookie";
+  if (/\/api\/|\/assets\/|session-check/.test(answer.body)) return "contains part of the app";
+}
+
+/** Other spellings of public paths, and ways of climbing out of one, that must never lead into the app. */
+const DISGUISED = [
+  "//", "/./", "/%2e/", "/%2f", "/;x", "/index.html", "//how-it-works", "/how-it-works/", "/HOW-IT-WORKS", "/how%2dit%2dworks", "/how-it-works;x", "/how-it-works%00",
+  "/how-it-works/api/me", "/how-it-works/../api/me", "/how-it-works/%2e%2e/api/me", "/how-it-works%2f..%2fapi%2fme", "/%2e%2e/api/me", "//api/me", "/%2fapi/me", "/API/me", "/api%2fme",
+  "/welcome", "/welcome/", "/welcome/files.json", "/welcome/app.js/", "/welcome/app.js/x", "/welcome/app.js.map", "/welcome/../api/me", "/welcome/%2e%2e/api/me", "/welcome/..%2fapi%2fme",
+  "/welcome/%252e%252e/api/me", "/welcome/..\\api\\me", "/welcome/app.js/../../api/me", "/welcome/app.js%2f..%2f..%2fapi%2fme",
+];
+
+/**
+ * A stranger's view, from both sides: the front page opens and is only that,
+ * and with no code, or with made-up credentials, nothing else answers.
+ */
 async function check(hosts = state.hosts ?? []) {
   if (!hosts.length) throw new Stop("No address is online yet. Run setup first.");
   verifyGate();
@@ -239,22 +312,40 @@ async function check(hosts = state.hosts ?? []) {
     {}, { "X-Requested-With": "XMLHttpRequest" },
     { "Cf-Access-Jwt-Assertion": forged, Cookie: `CF_Authorization=${forged}`, "Cf-Access-Authenticated-User-Email": "boss@usewattr.com", "x-test-user-id": "wattr-owner" },
   ];
-  const probes: Probe[] = hosts.flatMap((host) => ["/", "/portfolio", "/logo.svg", "/api/health", "/api/me", "/session-check", "/internal/reset"]
-    .flatMap((path) => headers.map((extra) => ({ host, path, init: { headers: extra } }))));
   const failures: string[] = [];
-  let answered = 0;
-  await Promise.all(probes.map(async ({ host, path, init }) => {
-    try {
-      const response = await fetch(`https://${host}${path}`, { ...init, redirect: "manual", signal: AbortSignal.timeout(20_000) });
-      answered += 1;
-      const toGate = response.status >= 300 && response.status < 400 && response.headers.get("location")?.startsWith(`${state.teamDomain}/`);
-      if (!toGate && response.status !== 401 && response.status !== 403) failures.push(`https://${host}${path} answered ${response.status}`);
-    } catch (error) {
-      failures.push(`https://${host}${path} could not be checked (${(error as Error).message})`);
-    }
-  }));
-  if (failures.length) throw new Stop(`Do NOT share the link. ${failures.length} of ${probes.length} checks failed:\n- ${[...new Set(failures)].slice(0, 12).join("\n- ")}`);
-  say(`\nClosed to strangers: ${answered} requests to ${hosts.join(" and ")} were all sent to sign-in or refused.`);
+  /** Tries every request, a few at a time, and records what is wrong with each answer. */
+  const tryAll = async (probes: Probe[], problem: (answer: Answer, probe: Probe) => string | undefined) => {
+    const queue = [...probes];
+    await Promise.all(Array.from({ length: 12 }, async () => {
+      for (let probe = queue.shift(); probe; probe = queue.shift()) {
+        const name = `${probe.method ?? "GET"} https://${probe.host}${probe.path}`;
+        try {
+          // A dropped connection says nothing about the gate, so ask once more.
+          const wrong = problem(await ask(probe).catch(() => ask(probe)), probe);
+          if (wrong) failures.push(`${name} ${wrong}`);
+        } catch (error) {
+          failures.push(`${name} could not be checked (${(error as Error).message})`);
+        }
+      }
+    }));
+    return probes.length;
+  };
+  const each = (paths: readonly string[], method?: string): Probe[] => hosts.flatMap((host) => paths.flatMap((path) => headers.map((extra) => ({ host, path, method, headers: extra }))));
+
+  const pages = new Set<string>();
+  const opened = await tryAll(each(PUBLIC_PATHS), (answer, { path }) => {
+    const wrong = publicProblem(path, answer);
+    if (!wrong) pages.add(answer.body);
+    return wrong;
+  });
+  const toSignIn = (answer: Answer) => answer.status >= 300 && answer.status < 400 && answer.location.startsWith(`${state.teamDomain}/`);
+  const refused = (statuses: number[]) => (answer: Answer) => toSignIn(answer) || statuses.includes(answer.status) ? undefined : `answered ${answer.status}`;
+  let closed = await tryAll(each(["/portfolio", "/logo.svg", "/wattr-icon.png", "/assets/index.js", "/demo/sandbox", "/api/health", "/api/me", "/session-check", "/internal/reset"]), refused([401, 403]));
+  // Cloudflare may tidy a disguised path into the real one before it gets here. Then the page itself is the right answer, to the byte.
+  closed += await tryAll(each(DISGUISED), (answer) => answer.status === 200 && pages.has(answer.body) ? undefined : refused([400, 401, 403, 404])(answer));
+  for (const method of ["POST", "PUT", "PATCH", "DELETE", "OPTIONS"]) closed += await tryAll(each(PUBLIC_PATHS, method), refused([400, 401, 403, 405]));
+  if (failures.length) throw new Stop(`Do NOT share the link. ${failures.length} of ${opened + closed} checks failed:\n- ${[...new Set(failures)].slice(0, 12).join("\n- ")}`);
+  say(`\nOpen to everyone: only the front page (${PUBLIC_PATHS.join(", ")}), and it is only static files.\nClosed to strangers: ${closed} other requests to ${hosts.join(" and ")} were all sent to sign-in or refused.`);
 }
 
 /** A new address needs a few minutes for its certificate, so wait rather than report a false alarm. */
@@ -267,13 +358,44 @@ async function waitForAddress(host: string) {
   throw new Stop(`https://${host} is not answering yet. Wait a few minutes, then run: npm run tester -- check`);
 }
 
+/** A change to the gate takes a little while to reach every Cloudflare location. */
+async function waitForFrontPage(hosts: string[]) {
+  let waiting = "";
+  for (let attempt = 0; attempt < 24; attempt += 1) {
+    waiting = "";
+    for (const host of hosts) for (const path of PUBLIC_PATHS) {
+      waiting ||= await ask({ host, path }).then((answer) => publicProblem(path, answer), (error: Error) => error.message).then((problem) => problem ? `https://${host}${path} ${problem}` : "");
+    }
+    if (!waiting) return;
+    await new Promise((resolve) => setTimeout(resolve, 5_000));
+  }
+  throw new Stop(`The front page did not open: ${waiting}.`);
+}
+
+/**
+ * The version that refuses everything but the front page goes live first, and
+ * only then does the gate open those paths. If anything looks wrong after that,
+ * the whole address goes back behind sign-in.
+ */
 async function putOnline(host: string) {
-  verifyGate();
+  verifyGate(PUBLIC_PATHS.filter((path) => openPaths(findApp())?.includes(path)));
   state = { ...state, hosts: [...new Set([...(state.hosts ?? []), host])] };
   saveState(state);
   deploy(`Serve ${host}`);
   await waitForAddress(host);
-  await check();
+  try {
+    saveGate(PUBLIC_PATHS);
+    say("Opening the front page to everyone. The app stays behind sign-in.");
+    await waitForFrontPage(state.hosts!);
+    await check();
+  } catch (error) {
+    try {
+      saveGate([]);
+    } catch (second) {
+      throw new Stop(`${(error as Error).message}\n\nThe front page could NOT be closed again: ${(second as Error).message}\nTake the address down now: npm run tester -- offline`);
+    }
+    throw new Stop(`${(error as Error).message}\n\nEvery path is back behind sign-in, the front page included. Run setup to try again.`);
+  }
 }
 
 const commands: Record<string, (args: string[]) => Promise<void> | void> = {
@@ -334,6 +456,8 @@ const commands: Record<string, (args: string[]) => Promise<void> | void> = {
     say(`\nReady: https://${host}`);
   },
   offline() {
+    // Taking the address down must work from a fresh copy too, and a deploy needs these files.
+    if (!existsSync(welcomeFile)) buildImage();
     state = { ...state, hosts: [] };
     saveState(state);
     deploy("Offline");

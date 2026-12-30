@@ -20,7 +20,7 @@ import { GuidanceProvider, useGuidance } from "./Guidance";
 import { FacilityBuilder } from "@/components/builder/FacilityBuilder";
 import { facilityAssets } from "@/lib/cockpit/facilityAssets";
 import { facilityPlant } from "@/lib/cockpit/simulation";
-import { ApiError, describeError, navigate, e2eTestUserId, FACILITIES_CHANGED, SESSION_CHANGED, api, post, patch, remove } from "./api";
+import { ApiError, describeError, navigate, redirect, e2eTestUserId, FACILITIES_CHANGED, SESSION_CHANGED, api, post, patch, remove } from "./api";
 import { CLERK_LIGHT_APPEARANCE, HowItWorks, Landing, PublicFrame, StateScreen } from "./PublicScreens";
 import { Recommendation } from "./RecommendationPage";
 import { ThermalGraphPage } from "./ThermalGraphPage";
@@ -755,7 +755,7 @@ function Auth({up=false}:{up?:boolean}){
 
 function ProtectedRoutes({path, data}:{path:string; data: SessionData}){
   const defaultPath = data.me.default_path.replace("{facilityId}", data.facilities[0]?.id ?? "");
-  useEffect(()=>{if(path==="/portfolio"&&data.me.role!=="PORTFOLIO_MANAGER"&&data.facilities[0])navigate(defaultPath)},[data.me.role,data.facilities,path,defaultPath]);
+  useEffect(()=>{if(path==="/portfolio"&&data.me.role!=="PORTFOLIO_MANAGER"&&data.facilities[0])redirect(defaultPath)},[data.me.role,data.facilities,path,defaultPath]);
   if(path==="/admin"&&!data.me.is_admin)return <Shell data={data}><PageHead eyebrow="Access" title="Workspace unavailable" detail="This workspace is not present in your authorized navigation."/></Shell>;
   if(path==="/admin")return <AccessAdministration data={data}/>;
   if(TESTER_MODE&&(path==="/learning"||path.endsWith("/import")))return <Shell data={data}><PageHead eyebrow="Sample environment" title="Not part of this test" detail="Uploads and usage tracking are turned off in this environment."/></Shell>;
@@ -856,14 +856,14 @@ export function CockpitApp(){
   const testSignedIn = TESTER_MODE || Boolean(e2eTestUserId());
   useScenarioClock();
   useEffect(()=>{const on=()=>setPath(location.pathname);addEventListener("popstate",on);return()=>removeEventListener("popstate",on)},[]);
-  useEffect(()=>{if((path==="/"||(TESTER_MODE&&path.startsWith("/sign-")))&&(isSignedIn||testSignedIn))navigate("/portfolio")},[path,isSignedIn,testSignedIn]);
+  useEffect(()=>{if((path==="/"||(TESTER_MODE&&path.startsWith("/sign-")))&&(isSignedIn||testSignedIn))redirect("/portfolio")},[path,isSignedIn,testSignedIn]);
   useEffect(()=>{
     const publicPath = path === "/" || path === "/how-it-works" || path === "/demo/sandbox" || path.startsWith("/sign-in") || path.startsWith("/sign-up") || path.startsWith("/guest");
     if (isLoaded && !isSignedIn && !testSignedIn && !publicPath) navigate("/");
   },[isLoaded,isSignedIn,testSignedIn,path]);
   if(path==="/demo/sandbox")return <SandboxShell/>;
   if(TESTER_MODE&&(path==="/"||path.startsWith("/sign-")))return <StateScreen kind="loading" title="Opening your workspace" body="Loading the sample facility."/>;
-  if(path.startsWith("/sign-in"))return <Auth/>; if(path.startsWith("/sign-up"))return <Auth up/>; if(path==="/how-it-works")return <HowItWorks/>; if(path==="/")return <Landing/>;
+  if(path.startsWith("/sign-in"))return <Auth/>; if(path.startsWith("/sign-up"))return <Auth up/>; if(path==="/how-it-works")return <HowItWorks inApp={TESTER_MODE}/>; if(path==="/")return <Landing/>;
   // Invited guests (customer contacts, vendors) see only their conversations,
   // never the cockpit.
   if(path==="/guest"||path.startsWith("/guest/")){
