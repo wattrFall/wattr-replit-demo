@@ -53,6 +53,15 @@ Everything else needs a signed-in, invited person, and the server checks their t
 2. A different address does not. Cloudflare still says a code was sent, but none arrives.
 3. Invite a second address of yours, sign in, then revoke it. The open page closes within about a minute, and signing in again fails.
 
+## Where it runs
+
+The server and the database must be close together, because each page waits for several round trips between them. Both belong in Singapore.
+
+- **Check the database.** `setup` reads its region from the address and warns if it is not Singapore. In Neon's **Connect** box, the region is the part before `.aws.neon.tech`: Singapore is `ap-southeast-1`. A Neon project cannot be moved; create a new one instead.
+- **Check the server.** In Cloudflare, open **Workers & Pages**, **wattr-tester**, **Logs**. Each start says where the container runs and how long one database round trip takes. Under 10 ms is beside the database, and 100 ms or more is another continent. Browser developer tools show the same per request, as `Server-Timing` under **Network**.
+- **Move it.** Change `HOME` in `src/index.ts`, with a new `name` as well as a new `locationHint`, set `FORMER` to the old name, set `constraints` in `cloudflare.config.ts`, and run `setup`. Cloudflare treats the hint as a preference, and may pick another place in the same region.
+- **Go back.** Publish the earlier version with `setup`. For up to 10 minutes the page may say it is waking, until the container at the other place goes to sleep. The database is not affected.
+
 ## What is turned off
 
 Usage tracking, feedback, file uploads, Slack and Teams, and the model behind Ask Wattr. Testers can never become admin or owner. Messages are encrypted at rest, not end to end.

@@ -255,6 +255,13 @@ expect eof`], { encoding: "utf8", env: { PATH: `${bin}:${process.env.PATH}`, HOM
   assert.ok(existsSync(join(folder, ".secrets")));
   change({ zones: [] });
   stops(/cannot see usewattr.com/, "setup", "me@example.com");
+
+  // The server is placed in Singapore, so a database anywhere else is pointed out, without showing its address.
+  const { placementWarning } = await import("../deploy/cloudflare/tester");
+  assert.equal(placementWarning(direct), undefined);
+  assert.match(placementWarning(direct.replace("ap-southeast-1", "us-east-2"))!, /in us-east-2, and the server runs near ap-southeast-1/);
+  assert.match(placementWarning("postgresql://u:secret@db.example.com/x")!, /cannot tell where the database is/);
+  assert.doesNotMatch(placementWarning("postgresql://u:secret@ep-cool-1.eu-central-1.aws.neon.tech/x")!, /secret|ep-cool/);
   console.log("Tester setup checks passed.");
 } finally {
   rmSync(work, { recursive: true, force: true });

@@ -5,6 +5,7 @@
  * quick to build and quick to wake up. The public front page is built beside it,
  * for the Worker.
  */
+import { randomUUID } from "node:crypto";
 import { cp, mkdir, rm, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { build as bundle } from "esbuild";
@@ -38,5 +39,7 @@ await Promise.all([
   // Migrations are read next to the server at runtime, as ../database.
   cp(`${root}database`, `${out}/database`, { recursive: true }),
 ]);
+// The server repeats its database setup when this changes; see server/tester-sandbox.ts.
+await writeFile(`${out}/server/build-id`, `${randomUUID()}\n`);
 await writeFile(`${out}/package.json`, `${JSON.stringify({ private: true, type: "module" })}\n`);
 console.log("Tester image files are ready in deploy/cloudflare/image.");

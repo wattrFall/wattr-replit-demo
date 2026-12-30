@@ -16,6 +16,7 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import pg from "pg";
+import { createPool, IDLE_CONNECTION_MS } from "../server/database-pool";
 import { createAccessVerifier, identityFromClaims, testerConfig } from "../server/tester-mode";
 import { availableTestPort } from "./test-port";
 
@@ -170,6 +171,7 @@ async function checkServer() {
   };
   const count = async (table: string) => Number((await db.query(`SELECT count(*) FROM ${table}`)).rows[0].count);
   const jane = token({ email: "jane.tan@example.com", sub: "jane" });
+  const preparations = (log: string) => log.split("canonical seed are ready").length - 1;
   const omar = token({ email: "omar@example.com", sub: "omar" });
 
   // Nothing at all without a good token: not a page, a file, the health check or a webhook.
@@ -265,6 +267,8 @@ async function checkServer() {
   assert.doesNotMatch(server.log(), /UNEXPECTED OUTSIDE CALL/, "the server talks to nothing but Access and its database");
   assert.doesNotMatch(server.log(), /jane\.tan@|omar@/, "emails stay out of the logs");
 
+  await checkSpeedAndAccess(call, db, jane);
+
   // Waking from sleep keeps the day's work.
   await call(jane, "/api/me/role", "POST", { role: "VIEWER" });
   server.child.kill();
@@ -274,8 +278,104 @@ async function checkServer() {
   assert.equal(back.role, "VIEWER");
   woken.child.kill();
   await woken.exited;
+
+  // A finished image knows the database it prepared; another build, or an erased database, is prepared again.
+  if (useImage || containerImage) {
+    assert.equal(preparations(server.log()), 2, "prepared at the start and after the reset");
+    assert.equal(preparations(woken.log()), 0, "waking does not repeat the setup");
+    await db.query("UPDATE sandbox_prepared SET build = 'an older build'");
+    const updated = await startServer(url);
+    assert.equal(preparations(updated.log()), 1, "a new build prepares the database");
+    updated.child.kill();
+    await updated.exited;
+    await db.query("DROP SCHEMA public CASCADE");
+    await db.query("CREATE SCHEMA public");
+    const rebuilt = await startServer(url);
+    assert.equal(preparations(rebuilt.log()), 1, "an erased database is prepared");
+    rebuilt.child.kill();
+    await rebuilt.exited;
+    assert.ok(await count("tickets") > 0);
+  }
   await db.end();
   return { firstStartMs: server.startMs, wakeMs: woken.startMs };
+}
+
+type Call = (jwt: string | undefined, path: string, method?: string, body?: unknown) => Promise<{ status: number; json: any; headers: Headers }>;
+
+/**
+ * Speed as a number of round trips to the database that wait for one another,
+ * which is what distance multiplies and what a clock on this machine cannot
+ * show. And proof that fewer of them still means the access check is made anew
+ * on every request.
+ */
+async function checkSpeedAndAccess(call: Call, db: pg.Pool, jwt: string) {
+  const list = "/api/tickets/facilities/sfo-01";
+  const conversations = "/api/messages/facilities/sfo-01/conversations";
+  assert.equal((await call(jwt, "/api/me/role", "POST", { role: "OPERATOR" })).status, 200);
+  const ticket = `/api/tickets/${(await call(jwt, list)).json.tickets[0].id}`;
+  const thread = `/api/messages/conversations/${(await call(jwt, conversations)).json.find((item: any) => item.kind === "RECORD").id}`;
+
+  const most: Array<[number, string, string, unknown?]> = [
+    [2, "GET", "/api/me"], [2, "GET", "/api/facilities"], [2, "GET", list], [3, "GET", ticket],
+    [2, "GET", conversations], [2, "GET", "/api/messages/facilities/sfo-01/people"], [4, "GET", thread],
+    [4, "POST", `${thread}/messages`, { body: "Sample message" }], [3, "GET", "/api/facilities/sfo-01/handover"],
+  ];
+  for (const [limit, method, path, body] of most) {
+    const answer = await call(jwt, path, method, body);
+    const timing = answer.headers.get("server-timing") ?? "";
+    assert.ok(answer.status < 300, `${method} ${path} answered ${answer.status}`);
+    // Numbers only, whatever was asked for.
+    const trips = timing.match(/^total;dur=[\d.]+, db;dur=[\d.]+;desc="(\d+) trips, \d+ queries"$/)?.[1];
+    assert.ok(trips, `${path} reports its timing: ${timing}`);
+    assert.ok(Number(trips) >= 1 && Number(trips) <= limit, `${method} ${path} waits for ${trips} round trips, and should need ${limit} at most`);
+  }
+  // A count would tell apart what does not exist and what may not be seen.
+  for (const path of [`/api/tickets/${randomUUID()}`, "/api/tickets/facilities/nowhere", "/api/nothing"]) {
+    const refused = await call(jwt, path);
+    assert.deepEqual([refused.status, refused.headers.get("server-timing")], [404, null], path);
+  }
+
+  // Taking a permission away counts from the very next request, on connections that are already open.
+  const everything = [list, ticket, conversations, thread, "/api/facilities/sfo-01/handover"];
+  const statuses = async () => Promise.all(everything.map(async (path) => (await call(jwt, path)).status));
+  const { rows: [{ user_id: userId }] } = await db.query("SELECT user_id FROM memberships WHERE user_id LIKE 'tester-%' AND user_id = (SELECT id FROM users WHERE display_name = 'Jane Tan')");
+  assert.deepEqual(await statuses(), everything.map(() => 200));
+  await db.query("UPDATE facility_permissions SET can_view = false WHERE user_id = $1", [userId]);
+  assert.deepEqual(await statuses(), everything.map(() => 404), "a removed view permission closes every route at once");
+  assert.equal((await call(jwt, `${thread}/messages`, "POST", { body: "Too late" })).status, 404);
+  await db.query("UPDATE facility_permissions SET can_view = true, can_operate = false WHERE user_id = $1", [userId]);
+  assert.deepEqual(await statuses(), everything.map(() => 200));
+  for (const path of [list, "/api/facilities/sfo-01/handover"]) assert.equal((await call(jwt, path)).json.canWrite, false, path);
+  assert.equal((await call(jwt, ticket)).json.you.canWrite, false);
+  const you = (await call(jwt, thread)).json.you;
+  assert.deepEqual([you.canManage, you.canCreateTickets], [false, false]);
+  assert.equal((await call(jwt, `${ticket}/notes`, "POST", { note: "No seat for this" })).status, 403);
+  await db.query("UPDATE facility_permissions SET can_operate = true WHERE user_id = $1", [userId]);
+  assert.equal((await call(jwt, list)).json.canWrite, true);
+  // An engineer writes through their role, without the operate permission.
+  await db.query("UPDATE memberships SET role = 'ENGINEER' WHERE user_id = $1", [userId]);
+  assert.equal((await call(jwt, list)).json.canWrite, true);
+  await db.query("UPDATE memberships SET role = 'VIEWER' WHERE user_id = $1", [userId]);
+  assert.equal((await call(jwt, list)).json.canWrite, false);
+}
+
+/** Connections outlast the gap between two refreshes, and losing one never stops the server. */
+async function checkConnections() {
+  const longestRefresh = 15_000; // LIST_POLL_MS in TicketsPage.tsx
+  const databaseSleeps = 5 * 60_000;
+  assert.ok(IDLE_CONNECTION_MS >= 2 * longestRefresh && IDLE_CONNECTION_MS < databaseSleeps);
+  const pool = createPool(process.env.DATABASE_URL);
+  assert.equal(pool.options.idleTimeoutMillis, IDLE_CONNECTION_MS);
+  const client = await pool.connect();
+  await client.query("BEGIN");
+  const { rows: [{ pid }] } = await client.query("SELECT pg_backend_pid() AS pid");
+  const lost = new Promise((resolve) => client.once("end", resolve));
+  await admin.query("SELECT pg_terminate_backend($1)", [pid]);
+  await lost; // an unhandled error here would have ended this process
+  await assert.rejects(client.query("SELECT 1"));
+  client.release(true);
+  assert.equal((await pool.query("SELECT 1 AS ok")).rows[0].ok, 1, "the pool opens a new connection");
+  await pool.end();
 }
 
 /** Tester mode pointed at a database already in use must stop, and leave it exactly as it was. */
@@ -299,7 +399,7 @@ if (useImage && !existsSync("deploy/cloudflare/image/server/index.mjs")) {
 
 try {
   checkConfiguration();
-  const [, timing] = await Promise.all([checkTokens(), checkServer(), checkOtherDatabaseIsSafe()]);
+  const [, timing] = await Promise.all([checkTokens(), checkServer(), checkOtherDatabaseIsSafe(), checkConnections()]);
   console.log(`Tester mode checks passed (${containerImage ? "container" : useImage ? "bundled image files" : "source"}). First start ${timing.firstStartMs} ms, wake-up ${timing.wakeMs} ms.`);
 } finally {
   for (const child of running) child.kill("SIGKILL");

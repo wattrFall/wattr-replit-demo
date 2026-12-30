@@ -14,6 +14,8 @@ const cockpit = defineContainer({
   instanceType: "basic",
   // Testers share one workspace, and one is also the most this can ever cost.
   maxInstances: 1,
+  // Beside the database; see HOME in src/index.ts, and "Where it runs" in the README.
+  constraints: { regions: ["APAC"] },
 });
 
 export default defineConfig({
