@@ -108,7 +108,7 @@ export function createAccessVerifier(
     // Only the algorithm Access uses, whatever the token itself asks for.
     if (!header || !claims || header.alg !== "RS256" || typeof header.kid !== "string") return undefined;
     // An unknown key may be a new one, but a stream of made-up ones must not hammer Cloudflare.
-    const stale = now() - fetchedAt > KEYS_FRESH_MS;
+    const stale = now() - fetchedAt >= KEYS_FRESH_MS;
     if ((stale || !keys.has(header.kid)) && (pending || now() - attemptedAt > KEYS_RETRY_MS)) {
       try {
         await refresh();
@@ -116,6 +116,9 @@ export function createAccessVerifier(
         console.error("Could not refresh the Access signing keys.", error);
       }
     }
+    // A failed or throttled refresh must not let an expired key cache authorize requests.
+    // A successful refresh sets fetchedAt and replaces the complete trusted key set.
+    if (now() - fetchedAt >= KEYS_FRESH_MS) return undefined;
     const key = keys.get(header.kid);
     if (!key || !verify("RSA-SHA256", Buffer.from(`${parts[0]}.${parts[1]}`), key, Buffer.from(parts[2], "base64url"))) return undefined;
     const time = now() / 1000;
