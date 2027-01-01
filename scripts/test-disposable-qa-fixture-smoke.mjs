@@ -28,8 +28,21 @@ case "$1" in
  port) echo 127.0.0.1:54321;;
  exec)
   case "$*" in
-   *pg_isready*) ;;
-   *"current_setting"*"IS NULL"*) echo t;;
+   *pg_isready*)
+    if [ "$FAKE_SCENARIO" = socket-ready-before-tcp ]; then
+      case "$*" in
+        *"-h 127.0.0.1"*)
+          if [ -e "$FAKE_STATE/tcp-ready" ]; then exit 0; fi
+          if [ -e "$FAKE_STATE/tcp-probe-seen" ]; then : > "$FAKE_STATE/tcp-ready"; exit 0; fi
+          : > "$FAKE_STATE/tcp-probe-seen"; exit 1;;
+        *) : > "$FAKE_STATE/socket-probe-seen"; exit 0;;
+      esac
+    fi;;
+   *"current_setting"*"IS NULL"*)
+    if [ "$FAKE_SCENARIO" = socket-ready-before-tcp ] && [ ! -e "$FAKE_STATE/tcp-probe-seen" ]; then
+      echo "psql: connection refused" >&2; exit 2
+    fi
+    echo t;;
    *"ALTER DATABASE"*) ;;
    *"to_regclass"*) echo t;;
    *)
@@ -85,6 +98,13 @@ test("exact wrong-marker SQLSTATE exit is accepted and owned removal verified", 
   assert.match(r.output, /Same-client proof and synthetic value 7 verified/);
   assert.match(r.output, /PQA01, psql status 3/);
   assert.match(r.output, /Negative test confirmed no table created/);
+  assert.match(r.output, /Owned fixture container removed/);
+  assert.equal(r.stopped, "a".repeat(64));
+});
+test("socket-only initialization readiness cannot be mistaken for the TCP psql endpoint", () => {
+  const r = run("socket-ready-before-tcp");
+  assert.equal(r.status, 0, r.output);
+  assert.match(r.output, /Same-client proof and synthetic value 7 verified/);
   assert.match(r.output, /Owned fixture container removed/);
   assert.equal(r.stopped, "a".repeat(64));
 });

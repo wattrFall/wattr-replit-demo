@@ -67,7 +67,7 @@ esac
 test "${#container}" -eq 64
 ready=0
 for i in $(seq 1 20); do
-  if local_docker exec "$container" pg_isready -U "$name" -d "$name" >/dev/null 2>&1; then ready=1; break; fi
+  if local_docker exec "$container" pg_isready -h 127.0.0.1 -U "$name" -d "$name" >/dev/null 2>&1; then ready=1; break; fi
   sleep 1
 done
 test "$ready" -eq 1
