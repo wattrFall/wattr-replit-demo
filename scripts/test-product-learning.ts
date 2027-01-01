@@ -3,11 +3,10 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { availableTestPort } from "./test-port";
 import { randomUUID } from "node:crypto";
-import pg from "pg";
+import { openDisposableTestPool } from "./disposable-test-pool";
 import { SCENARIO_START_S } from "../src/lib/cockpit/simulation";
 
-if (!process.env.DATABASE_URL) throw new Error("DATABASE_URL is required");
-const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+const pool = await openDisposableTestPool();
 const suffix = randomUUID().slice(0, 8);
 const operatorId = `learning-operator-${suffix}`;
 const managerId = `learning-manager-${suffix}`;
