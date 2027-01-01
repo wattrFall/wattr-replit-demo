@@ -43,14 +43,30 @@ cleanup() {
       elif ! local_docker stop -t 2 "$container" >/dev/null; then
         echo "Could not stop the owned fixture container; inspect its exact ID." >&2
         status=1
-      elif ! remaining="$(exact_container_query)"; then
-        echo "Could not verify owned fixture removal; Docker query failed." >&2
-        status=1
-      elif [ -n "$remaining" ]; then
-        echo "Owned fixture container remains: $container" >&2
-        status=1
       else
-        echo "Owned fixture container removed"
+        removed=0
+        for attempt in $(seq 1 10); do
+          if ! remaining="$(exact_container_query)"; then
+            echo "Could not verify owned fixture removal; Docker query failed." >&2
+            status=1
+            break
+          elif [ -z "$remaining" ]; then
+            removed=1
+            break
+          elif [ "$remaining" != "$container" ]; then
+            echo "Unexpected Docker ID while verifying removal; refusing to claim cleanup." >&2
+            status=1
+            break
+          elif [ "$attempt" -lt 10 ]; then
+            sleep 1
+          fi
+        done
+        if [ "$removed" -eq 1 ]; then
+          echo "Owned fixture container removed"
+        elif [ "$status" -eq 0 ]; then
+          echo "Owned fixture container remains after bounded removal wait: $container" >&2
+          status=1
+        fi
       fi
     fi
   fi

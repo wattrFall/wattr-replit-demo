@@ -64,9 +64,18 @@ case "$1" in
   case "$FAKE_SCENARIO" in
     daemon-before-stop) echo "Docker daemon unavailable" >&2; exit 1;;
     daemon-after-stop) if [ -e "$FAKE_STATE/stopped" ]; then echo "Docker daemon unavailable" >&2; exit 1; fi;;
+    poll-query-failure) if [ -e "$FAKE_STATE/stopped" ]; then echo "Docker daemon unavailable while polling" >&2; exit 1; fi;;
   esac
   case "$*" in *"id=$cid"*) ;; *) exit 79;; esac
-  if [ ! -e "$FAKE_STATE/stopped" ] || [ "$FAKE_SCENARIO" = still-present ]; then echo "$cid"; fi;;
+  if [ "$FAKE_SCENARIO" = wrong-id-before-stop ] && [ ! -e "$FAKE_STATE/stopped" ]; then echo bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+  elif [ "$FAKE_SCENARIO" = wrong-id-after-stop ] && [ -e "$FAKE_STATE/stopped" ]; then echo bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+  elif [ ! -e "$FAKE_STATE/stopped" ] || [ "$FAKE_SCENARIO" = still-present ]; then echo "$cid"
+  elif [ "$FAKE_SCENARIO" = delayed-remove ]; then
+    count=0
+    if [ -f "$FAKE_STATE/poll-count" ]; then count="$(cat "$FAKE_STATE/poll-count")"; fi
+    count=$((count + 1)); printf '%s' "$count" > "$FAKE_STATE/poll-count"
+    if [ "$count" -le 2 ]; then echo "$cid"; fi
+  fi;;
  inspect)
   test "$4" = "$cid"
   if [ "$FAKE_SCENARIO" = wrong-owner ]; then echo "$cid wrong"; else echo "$cid $(cat "$FAKE_STATE/lease")"; fi;;
@@ -129,6 +138,24 @@ test("daemon failure after stop or remaining ID cannot be reported as removal", 
     assert.doesNotMatch(r.output, /Owned fixture container removed/, scenario);
     assert.match(r.output, /Could not verify owned fixture removal|Owned fixture container remains/, scenario);
     assert.equal(r.stopped, "a".repeat(64));
+  }
+});
+test("delayed exact-ID removal is accepted after bounded polling", () => {
+  const r = run("delayed-remove");
+  assert.equal(r.status, 0, r.output);
+  assert.match(r.output, /Owned fixture container removed/);
+  assert.equal(r.stopped, "a".repeat(64));
+});
+test("persistent IDs, poll errors, and unexpected IDs fail closed", () => {
+  for (const scenario of ["still-present", "poll-query-failure", "wrong-id-after-stop", "wrong-id-before-stop"]) {
+    const r = run(scenario);
+    assert.notEqual(r.status, 0, scenario);
+    assert.doesNotMatch(r.output, /Owned fixture container removed/, scenario);
+    assert.equal(r.stopped, scenario === "wrong-id-before-stop" ? null : "a".repeat(64), scenario);
+    if (scenario === "still-present") assert.match(r.output, /remains after bounded removal wait/);
+    if (scenario === "poll-query-failure") assert.match(r.output, /Docker query failed/);
+    if (scenario === "wrong-id-after-stop") assert.match(r.output, /Unexpected Docker ID while verifying removal/);
+    if (scenario === "wrong-id-before-stop") assert.match(r.output, /Unexpected Docker ID query result/);
   }
 });
 test("unsafe presence-query failure or wrong owner cannot stop an unrelated resource", () => {
