@@ -53,9 +53,17 @@ function fixture() {
     facilityPermission: async (user: User, facility: string, capability: string) => {
       if (facility !== "sfo-01" || user === "outsider") return undefined;
       if (capability === "view" || (user === "operator" && capability === "operate") || (user === "engineer" && capability === "engineer")) {
-        return { organization_id: "synthetic-org", role: user.toUpperCase() };
+        return { organization_id: "synthetic-org", role: user.toUpperCase(), can_write: user === "operator" || user === "engineer" };
       }
       return undefined;
+    },
+    requestPermission: async (_req: object, user: User, facility: string) => {
+      if (facility !== "sfo-01" || user === "outsider") return undefined;
+      return {
+        organization_id: "synthetic-org",
+        role: user.toUpperCase(),
+        can_write: user === "operator" || user === "engineer",
+      };
     },
     messaging: {
       access: async () => { assert.fail("Unexpected conversation access"); },
