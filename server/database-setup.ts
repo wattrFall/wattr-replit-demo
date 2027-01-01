@@ -101,9 +101,9 @@ export async function setupDatabase(pool: pg.Pool) {
     },
   ];
 
+  const applied = new Set((await pool.query("SELECT version FROM schema_migrations")).rows.map((row) => row.version));
   for (const migration of migrations) {
-    const applied = await pool.query("SELECT 1 FROM schema_migrations WHERE version = $1", [migration.version]);
-    if (applied.rowCount) continue;
+    if (applied.has(migration.version)) continue;
     const sql = await readFile(migration.file, "utf8");
     const client = await pool.connect();
     try {

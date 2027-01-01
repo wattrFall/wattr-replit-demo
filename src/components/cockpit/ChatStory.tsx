@@ -4,11 +4,10 @@
  * button, then they drive it. It is a scripted sample that runs without an
  * account, drawn with the same parts as the app's own ticket and message screens.
  */
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Pause, Play, ShieldCheck, Ticket } from "lucide-react";
 import { StatusMark } from "@/components/tickets/StatusMark";
 import { STATUS_LABELS, type TicketStatus } from "@/lib/tickets/tickets";
-import { navigate } from "./api";
 
 type Step = { time: string; label: string; title: string; body: string };
 
@@ -47,7 +46,8 @@ const TICKET: ReadonlyArray<{ status: TicketStatus; done: number; left: string }
   { status: "RESOLVED", done: 4, left: "On time" },
 ];
 
-export function ChatStory() {
+/** `next` is what someone can press once the job is done. */
+export function ChatStory({ next }: { next: ReactNode }) {
   const [step, setStep] = useState(0);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const moved = useRef(false);
@@ -114,7 +114,7 @@ export function ChatStory() {
           {step === 1 && <button type="button" className="button primary" onClick={() => go(2)}><ShieldCheck size={15} aria-hidden="true"/>Give permission as Dana</button>}
           {step === 2 && <button type="button" className="button primary" onClick={() => go(3)}>Hand over to the day shift</button>}
           {step === 3 && <button type="button" className="button primary" onClick={() => go(4)}>Resolve as Marcus</button>}
-          {step === LAST && <button type="button" className="button primary" onClick={() => navigate("/sign-in")}>Sign in to the demo</button>}
+          {step === LAST && next}
         </div>
       </div>}
     </div>

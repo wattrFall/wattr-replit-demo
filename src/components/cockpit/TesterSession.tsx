@@ -1,6 +1,6 @@
 /** What the invite-only copy adds around the app: a sample-data notice, and a prompt end when access is withdrawn. */
 import { useEffect, useState, type ReactNode } from "react";
-import { SESSION_CHECK_PATH, SESSION_ENDED, sessionHasEnded, withSessionSignals } from "@/lib/testerMode";
+import { CONSOLE_PATH, SESSION_CHECK_PATH, SESSION_ENDED, sessionHasEnded, withSessionSignals } from "@/lib/testerMode";
 import { navigate } from "./api";
 import { StateScreen } from "./PublicScreens";
 
@@ -30,7 +30,7 @@ export function TesterSession({ children }: { children: ReactNode }) {
     kind="signed-out"
     title="Your session has ended"
     body="Sign in again with the email address that was invited. If that no longer works, ask the person who invited you."
-    actions={<button type="button" className="button primary" onClick={() => location.assign("/")}>Sign in again</button>}
+    actions={<button type="button" className="button primary" onClick={() => location.assign(CONSOLE_PATH)}>Sign in again</button>}
   />;
   return <>{children}</>;
 }

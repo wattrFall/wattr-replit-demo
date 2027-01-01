@@ -1,9 +1,11 @@
 /**
- * The only way in to the tester environment. Cloudflare Access has already
- * checked who is asking by the time this runs; the server behind it checks the
- * signed token again, so neither one relies on the other being set up right.
+ * The only way in to the tester environment. The front page is public and is
+ * answered from here. For everything else, Cloudflare Access has already checked
+ * who is asking by the time this runs; the server behind it checks the signed
+ * token again, so neither one relies on the other being set up right.
  */
 import { DurableObject } from "cloudflare:workers";
+import { welcome } from "./welcome.ts";
 
 export interface Env {
   COCKPIT: DurableObjectNamespace<Cockpit>;
@@ -23,6 +25,18 @@ const RESET_PATH = "/internal/reset";
 const RESET_HEADER = "x-wattr-reset-secret";
 
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * The server belongs beside the database, which the README puts in Singapore:
+ * every page waits for several round trips between the two. Cloudflare reads the
+ * hint only when an object is first created and never moves one, so changing
+ * the place takes a new name. `constraints` in cloudflare.config.ts keeps the
+ * container itself in the same part of the world.
+ */
+const HOME = { name: "cockpit-apac-se", locationHint: "apac-se" } as const;
+/** The object used before, which may still be running a container after the move. */
+const FORMER = "cockpit";
+const cockpit = (env: Env) => env.COCKPIT.getByName(HOME.name, { locationHint: HOME.locationHint });
 
 /** One container for everyone: testers share a workspace, and it sleeps when nobody is using it. */
 export class Cockpit extends DurableObject<Env> {
@@ -51,6 +65,7 @@ export class Cockpit extends DurableObject<Env> {
     const settings = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
     if (container.running && await this.ctx.storage.get("settings") !== settings) await container.destroy();
     if (!container.running) {
+      await this.replaceFormer();
       // Internet access is for the database and Cloudflare's own signing keys.
       container.start({ enableInternet: true, env });
       await container.setInactivityTimeout(SLEEP_AFTER_MS);
@@ -69,6 +84,22 @@ export class Cockpit extends DurableObject<Env> {
       }
     }
     throw new Error("The server did not start in time.");
+  }
+
+  /** Only one container may run, so the first start here stops the one left at the old place. */
+  private async replaceFormer() {
+    if (await this.ctx.storage.get("moved")) return;
+    try {
+      await this.env.COCKPIT.getByName(FORMER).retire();
+      await this.ctx.storage.put("moved", true);
+    } catch (error) {
+      // It also stops by itself when idle, so this must not keep the app from starting.
+      console.error("Could not stop the former container.", error);
+    }
+  }
+
+  async retire() {
+    if (this.ctx.container?.running) await this.ctx.container.destroy();
   }
 
   private async send(request: Request): Promise<Response> {
@@ -101,6 +132,9 @@ const refuse = (status: number, error: string) =>
 
 export default {
   async fetch(request, env) {
+    // Before the token check, and the same answer with or without one.
+    const page = welcome(request);
+    if (page) return page;
     // If the gate were ever removed by mistake, nothing would be served or woken up.
     if (!request.headers.get("Cf-Access-Jwt-Assertion")) return refuse(403, "Sign in through the invited link");
     const { pathname } = new URL(request.url);
@@ -110,7 +144,7 @@ export default {
     try {
       const forwarded = new Request(request, { redirect: "manual" });
       forwarded.headers.delete(RESET_HEADER);
-      return await env.COCKPIT.getByName("cockpit").fetch(forwarded);
+      return await cockpit(env).fetch(forwarded);
     } catch (error) {
       console.error("The server could not answer.", error);
       if (request.headers.get("Accept")?.includes("text/html")) {
@@ -123,6 +157,6 @@ export default {
     }
   },
   async scheduled(_controller, env) {
-    await env.COCKPIT.getByName("cockpit").reset();
+    await cockpit(env).reset();
   },
 } satisfies ExportedHandler<Env>;

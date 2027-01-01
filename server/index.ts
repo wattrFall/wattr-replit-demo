@@ -1,7 +1,7 @@
 import express, { type NextFunction, type Request, type Response } from "express";
 import { clerkMiddleware, getAuth } from "@clerk/express";
 import { publishableKeyFromHost } from "@clerk/shared/keys";
-import pg from "pg";
+import type pg from "pg";
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { resolve } from "node:path";
 import { CLERK_PROXY_PATH, clerkProxyMiddleware, getClerkProxyHost } from "./middlewares/clerkProxyMiddleware";
@@ -42,6 +42,8 @@ import {
   createAccessVerifier, RESET_HEADER, RESET_PATH, secretMatches, testerConfig, testerGate, testerIdentity, testerRestrictions,
 } from "./tester-mode";
 import { prepareSandbox, resetSandbox } from "./tester-sandbox";
+import { createPool, warmPool } from "./database-pool";
+import { measurePool, requestTiming } from "./request-timing";
 import { SCENARIO_INCIDENT_KEY_SUFFIX, scenarioRecords } from "../src/lib/cockpit/scenarioRecords";
 import {
   canViewTopology,
@@ -62,9 +64,7 @@ import {
 
 const app = express();
 const port = Number(process.env.PORT || 5000);
-const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
-// A hosted database closes idle connections when it sleeps; the pool replaces them.
-pool.on("error", (error) => console.error("An idle database connection closed.", error.message));
+const pool = measurePool(createPool());
 const DEMO_ORGANIZATION_ID = "wattr-demo";
 /** Set only on the hosted, invite-only copy. Throws at startup if that copy is misconfigured. */
 const tester = testerConfig();
@@ -189,15 +189,22 @@ async function publishedModel(facilityId: string, client: pg.Pool | pg.PoolClien
   return result.rows[0] as { model_version: string; config: FacilityModelConfig } | undefined;
 }
 
-async function facilityPermission(userId: string, facilityId: string, capability: Capability = "view", client: pg.Pool | pg.PoolClient = pool) {
+/** A facility, or the one a ticket or conversation belongs to, so that both can be looked up in one round trip. */
+type FacilityTarget = string | { ticket: string } | { conversation: string };
+
+async function facilityPermission(userId: string, target: FacilityTarget, capability: Capability = "view", client: pg.Pool | pg.PoolClient = pool) {
+  const [facility, id] = typeof target === "string" ? ["$2", target]
+    : "ticket" in target ? ["(SELECT facility_id FROM tickets WHERE id = $2::uuid)", target.ticket]
+    : ["(SELECT facility_id FROM conversations WHERE id = $2::uuid)", target.conversation];
   const result = await client.query(
     `SELECT p.can_view, p.can_operate, p.can_edit_model, f.organization_id, m.role, m.is_admin,
-            (o.owner_user_id = m.user_id) AS is_owner
+            (o.owner_user_id = m.user_id) AS is_owner,
+            (p.can_operate AND m.role = 'OPERATOR') AS operates, (p.can_view AND m.role = 'ENGINEER') AS engineers
      FROM facility_permissions p
      JOIN facilities f ON f.id = p.facility_id
      JOIN memberships m ON m.organization_id = f.organization_id AND m.user_id = p.user_id
      JOIN organizations o ON o.id = f.organization_id
-     WHERE p.user_id = $1 AND p.facility_id = $2 AND f.organization_id = $4
+     WHERE p.user_id = $1 AND p.facility_id = ${facility} AND f.organization_id = $4
        AND (
          ($3 = 'view' AND p.can_view)
          OR ($3 = 'operate' AND p.can_operate AND m.role = 'OPERATOR')
@@ -205,10 +212,24 @@ async function facilityPermission(userId: string, facilityId: string, capability
          OR ($3 = 'model' AND p.can_edit_model AND m.role = 'MODEL_ADMIN')
           OR ($3 = 'assistant' AND p.can_view AND m.role IN ('PORTFOLIO_MANAGER', 'OPERATOR', 'ENGINEER', 'MODEL_ADMIN', 'VIEWER'))
        )`,
-    [userId, facilityId, capability, DEMO_ORGANIZATION_ID],
+    [userId, id, capability, DEMO_ORGANIZATION_ID],
   );
   const row = result.rows[0];
-  return row && ROLE_CAPABILITIES[row.role as Role]?.[capability] ? row : undefined;
+  const allowed = row && ROLE_CAPABILITIES[row.role as Role];
+  if (!allowed?.[capability]) return undefined;
+  // Updating tickets, handovers and guests takes an operator or engineer seat.
+  return { ...row, can_write: Boolean((row.operates && allowed.operate) || (row.engineers && allowed.engineer)) };
+}
+
+type FacilityPermission = NonNullable<Awaited<ReturnType<typeof facilityPermission>>>;
+/** What this request has already been granted. Looked up again for every request, never kept between them. */
+const granted = new WeakMap<object, { userId: string; facilityId: string; permission: FacilityPermission }>();
+
+/** The caller's view permission on a facility, without asking the database twice in one request. */
+async function requestPermission(req: object, userId: string, facilityId: string): Promise<FacilityPermission | undefined> {
+  const known = granted.get(req);
+  if (known?.userId === userId && known.facilityId === facilityId) return known.permission;
+  return facilityPermission(userId, facilityId, "view");
 }
 
 async function organizationMembership(userId: string, client: pg.Pool | pg.PoolClient = pool) {
@@ -226,7 +247,9 @@ async function organizationMembership(userId: string, client: pg.Pool | pg.PoolC
 }
 
 async function requireFacilityAccess(userId: string, facilityId: string, res: Response, capability: Capability = "view") {
-  const permission = await facilityPermission(userId, facilityId, capability);
+  const permission = capability === "view"
+    ? await requestPermission(res.req, userId, facilityId)
+    : await facilityPermission(userId, facilityId, capability);
   // Do not distinguish an unknown facility from one outside the user's
   // organization or facility grant.
   if (!permission) {
@@ -516,6 +539,8 @@ if (tester) {
   });
 }
 
+app.use("/api", requestTiming);
+
 // Health checks answer even when the identity provider is missing or down.
 app.get("/api/health", (_req, res) => res.json({ ok: true, service: "wattr-operator-cockpit" }));
 
@@ -552,14 +577,33 @@ app.use((req, res, next) => {
 
 type AuthedRequest = Request & { userId?: string };
 
+/** Testers whose seat was confirmed earlier in this same request. */
+const admitted = new WeakSet<Request>();
+const FACILITY_IN_PATH = /\/facilities\/([a-z0-9][a-z0-9-]{0,63})(?:[/?]|$)/;
+
+/** Confirms a tester's seat and, on a facility's routes, looks up their permission in the same round trip. */
+async function admitTester(req: Request, identity: { userId: string; displayName: string }) {
+  const { userId } = identity;
+  const facilityId = FACILITY_IN_PATH.exec(req.originalUrl)?.[1];
+  const [, permission] = await Promise.all([
+    ensureTesterAccess(identity),
+    facilityId ? facilityPermission(userId, facilityId, "view") : undefined,
+  ]);
+  // Only a grant is remembered. A tester's first request finds none, and the route asks again.
+  if (facilityId && permission) granted.set(req, { userId, facilityId, permission });
+  admitted.add(req);
+}
+
 function requireAuth(req: AuthedRequest, res: Response, next: NextFunction) {
   if (tester) {
     const identity = testerIdentity(req);
     if (!identity) return res.status(401).json({ error: "Unauthorized" });
     req.userId = identity.userId;
     // Messages and tickets answer before the staff check below, and a tester
-    // may open one of those links first.
-    return void ensureTesterAccess(identity).then(() => next(), next);
+    // may open one of those links first. Later routes also pass through here,
+    // after that check has already been made for this request.
+    if (admitted.has(req)) return next();
+    return void admitTester(req, identity).then(() => next(), next);
   }
   if (process.env.NODE_ENV === "test") {
     const testUserId = req.header("x-test-user-id");
@@ -691,12 +735,14 @@ async function ensureDemoAccess(userId: string) {
 // Messaging serves invited guests as well as staff. Guests have no
 // organization membership, so these routes come before the staff-only
 // middleware below and decide access per conversation themselves.
-const messaging = registerMessagingRoutes({ app, pool, requireAuth, organizationId: DEMO_ORGANIZATION_ID, facilityPermission });
+const messaging = registerMessagingRoutes({ app, pool, requireAuth, organizationId: DEMO_ORGANIZATION_ID, facilityPermission, requestPermission });
 // Guests who asked for a ticket follow it here, so these check access themselves too.
-registerTicketRoutes({ app, pool, requireAuth, organizationId: DEMO_ORGANIZATION_ID, facilityPermission, messaging });
+registerTicketRoutes({ app, pool, requireAuth, organizationId: DEMO_ORGANIZATION_ID, facilityPermission, requestPermission, messaging });
 
 app.use("/api", requireAuth, async (req: AuthedRequest, res: Response, next: NextFunction) => {
   try {
+    // requireAuth has just confirmed a tester's membership.
+    if (admitted.has(req)) return next();
     await ensureDemoAccess(req.userId!);
     if (!await organizationMembership(req.userId!)) {
       return res.status(403).json({ error: "Organization membership required" });
@@ -3617,7 +3663,7 @@ app.post("/api/facilities/:facilityId/audit", requireAuth, async (req: AuthedReq
 // An API route that does not exist answers in JSON, never with the app's HTML page.
 registerIntelligenceRoutes({ app, pool, requireAuth, ensureDemoAccess, requireFacilityAccess, publishedModel, replaySnapshot });
 registerReplayRoutes(app, { pool, requireFacilityAccess, publishedModel });
-registerHandoverRoutes({ app, pool, requireAuth, ensureDemoAccess, requireFacilityAccess, facilityPermission });
+registerHandoverRoutes({ app, pool, requireAuth, ensureDemoAccess, requireFacilityAccess });
 registerChatAppRoutes({ app, pool, requireAuth, organizationId: DEMO_ORGANIZATION_ID });
 registerImportRoutes({
   app, pool, requireAuth, ensureDemoAccess, requireFacilityAccess, publishedModel,
@@ -3674,6 +3720,11 @@ app.use((error: unknown, req: Request, res: Response, _next: NextFunction) => {
 
 const listener = app.listen(port, "0.0.0.0", () => {
   console.log(`Wattr Operator Cockpit listening on ${port}`);
+  // Cloudflare says where it placed the container. Far from the database, every page is slow.
+  if (tester) void warmPool(pool).then(
+    (ms) => console.log(`Running in ${process.env.CLOUDFLARE_LOCATION ?? "an unknown location"} (${process.env.CLOUDFLARE_REGION ?? "unknown region"}). One database round trip takes ${ms.toFixed(1)} ms.`),
+    (error) => console.error("Could not open the database connections ahead of time.", (error as Error).message),
+  );
 });
 // As a container's only process, Node ignores a stop request unless told otherwise.
 if (tester) process.once("SIGTERM", () => {

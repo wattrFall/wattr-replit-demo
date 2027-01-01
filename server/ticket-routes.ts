@@ -49,7 +49,7 @@ import {
 } from "./ticket-data";
 
 type TicketRequest = Parameters<RequestHandler>[0] & { userId?: string };
-type FacilityPermission = { organization_id: string; role: string };
+type FacilityPermission = { organization_id: string; role: string; can_write: boolean };
 
 export type TicketRouteDependencies = {
   app: {
@@ -59,7 +59,8 @@ export type TicketRouteDependencies = {
   pool: pg.Pool;
   requireAuth: RequestHandler;
   organizationId: string;
-  facilityPermission: (userId: string, facilityId: string, capability?: Capability) => Promise<FacilityPermission | undefined>;
+  facilityPermission: (userId: string, target: string | { ticket: string }, capability?: Capability) => Promise<FacilityPermission | undefined>;
+  requestPermission: (req: object, userId: string, facilityId: string) => Promise<FacilityPermission | undefined>;
   messaging: {
     access: (userId: string, conversationId: string) => Promise<Access>;
     ensureRecordThread: (db: pg.Pool | pg.PoolClient, facilityId: string, recordKind: unknown, recordId: string, userId: string) => Promise<{ id: string; created: boolean }>;
@@ -96,19 +97,17 @@ export function registerTicketRoutes(deps: TicketRouteDependencies) {
     };
 
   const staffView = (userId: string, facilityId: string) => deps.facilityPermission(userId, facilityId, "view");
-  const canWrite = async (userId: string, facilityId: string) =>
-    Boolean(await deps.facilityPermission(userId, facilityId, "operate") || await deps.facilityPermission(userId, facilityId, "engineer"));
 
-  async function requireStaff(userId: string, facilityId: string) {
+  async function requireStaff(req: TicketRequest, facilityId: string) {
     if (!RECORD_ID.test(facilityId)) throw new RequestError(404, "Facility unavailable");
-    const permission = await staffView(userId, facilityId);
+    const permission = await deps.requestPermission(req, req.userId!, facilityId);
     if (!permission) throw new RequestError(404, "Facility unavailable");
     return permission;
   }
 
-  async function requireWriter(userId: string, facilityId: string) {
-    const permission = await requireStaff(userId, facilityId);
-    if (!await canWrite(userId, facilityId)) throw new RequestError(403, "Creating and updating tickets needs an operator or engineer seat on this facility");
+  async function requireWriter(req: TicketRequest, facilityId: string) {
+    const permission = await requireStaff(req, facilityId);
+    if (!permission.can_write) throw new RequestError(403, "Creating and updating tickets needs an operator or engineer seat on this facility");
     return permission;
   }
 
@@ -124,11 +123,12 @@ export function registerTicketRoutes(deps: TicketRouteDependencies) {
   /** Who the caller is to this ticket, or 404. */
   async function ticketAccess(userId: string, ticketId: string) {
     if (!UUID.test(ticketId)) throw ticketNotFound();
-    const row = await getTicketRow(pool, organizationId, ticketId);
+    const [row, staff] = await Promise.all([
+      getTicketRow(pool, organizationId, ticketId),
+      deps.facilityPermission(userId, { ticket: ticketId }),
+    ]);
     if (!row) throw ticketNotFound();
-    if (await staffView(userId, row.facility_id)) {
-      return { row, as: "STAFF" as const, canWrite: await canWrite(userId, row.facility_id) };
-    }
+    if (staff) return { row, as: "STAFF" as const, canWrite: staff.can_write };
     if (row.requester_kind === "GUEST" && row.requester_user_id === userId && await isActiveGuest(pool, row.thread_id, userId)) {
       return { row, as: "GUEST" as const, canWrite: false };
     }
@@ -181,8 +181,8 @@ export function registerTicketRoutes(deps: TicketRouteDependencies) {
   }
 
   async function detail(row: TicketRow, userId: string, as: "STAFF" | "GUEST", writer: boolean): Promise<TicketDetail> {
-    const now = await dbNow(pool);
-    const [events, sourceLabel] = await Promise.all([
+    const [now, events, sourceLabel] = await Promise.all([
+      dbNow(pool),
       ticketEvents(pool, row.id),
       as === "STAFF" && row.source_conversation_id ? sourceConversationLabel(row.source_conversation_id) : Promise.resolve(null),
     ]);
@@ -264,11 +264,10 @@ export function registerTicketRoutes(deps: TicketRouteDependencies) {
   app.get("/api/tickets/facilities/:facilityId", requireAuth, route(async (req, res) => {
     const userId = req.userId!;
     const facilityId = String(req.params.facilityId);
-    const permission = await requireStaff(userId, facilityId);
+    const permission = await requireStaff(req, facilityId);
     messageKey();
-    const [rows, writer, people, assets, incidents, now] = await Promise.all([
+    const [rows, people, assets, incidents, now] = await Promise.all([
       listTickets(pool, facilityId),
-      canWrite(userId, facilityId),
       facilityPeople(pool, facilityId, permission.organization_id),
       pool.query("SELECT id, name, kind FROM assets WHERE facility_id = $1 ORDER BY kind, id", [facilityId]),
       pool.query("SELECT id, title FROM incidents WHERE facility_id = $1 AND status = 'OPEN' ORDER BY id", [facilityId]),
@@ -276,7 +275,7 @@ export function registerTicketRoutes(deps: TicketRouteDependencies) {
     ]);
     res.json({
       userId,
-      canWrite: writer,
+      canWrite: permission.can_write,
       now: now.toISOString(),
       tickets: rows.map((row) => toSummary(row, now)),
       people,
@@ -292,7 +291,7 @@ export function registerTicketRoutes(deps: TicketRouteDependencies) {
   app.get("/api/tickets/facilities/:facilityId/draft", requireAuth, route(async (req, res) => {
     const userId = req.userId!;
     const facilityId = String(req.params.facilityId);
-    await requireWriter(userId, facilityId);
+    await requireWriter(req, facilityId);
     messageKey();
     const message = await readableMessage(userId, facilityId, String(req.query.message ?? ""));
     const [previous, assets, existing] = await Promise.all([
@@ -341,7 +340,7 @@ export function registerTicketRoutes(deps: TicketRouteDependencies) {
   app.post("/api/tickets/facilities/:facilityId", requireAuth, route(async (req, res) => {
     const userId = req.userId!;
     const facilityId = String(req.params.facilityId);
-    await requireWriter(userId, facilityId);
+    await requireWriter(req, facilityId);
     messageKey();
 
     const type = req.body?.type as TicketType;
@@ -420,8 +419,8 @@ export function registerTicketRoutes(deps: TicketRouteDependencies) {
 
   app.get("/api/tickets/guest", requireAuth, route(async (req, res) => {
     messageKey();
-    const now = await dbNow(pool);
-    res.json((await guestTickets(pool, organizationId, req.userId!)).map((row) => toSummary(row, now)));
+    const [now, rows] = await Promise.all([dbNow(pool), guestTickets(pool, organizationId, req.userId!)]);
+    res.json(rows.map((row) => toSummary(row, now)));
   }));
 
   app.get("/api/tickets/:ticketId", requireAuth, route(async (req, res) => {
